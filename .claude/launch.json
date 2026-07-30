@@ -22,5 +22,6 @@
       "runtimeArgs": ["C:\\Users\\User\\Documents\\Claude Projects\\archispace.ai\\serve.js"],
       "port": 4317
     }
-  ]
+  ],
+  "autoVerify": true
 }

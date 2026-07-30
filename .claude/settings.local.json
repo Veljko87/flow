@@ -63,7 +63,14 @@
       "Bash(python -c \"import imageio.v3 as iio; print\\('ok'\\)\")",
       "Bash(python -c ' *)",
       "Bash(node -e \"const p=require\\('./package.json'\\); console.log\\(JSON.stringify\\(p.scripts,null,2\\)\\)\")",
-      "Bash(node -e \"const p=require\\('./package.json'\\); const all={...p.dependencies,...p.devDependencies}; console.log\\('eslint:', Object.keys\\(all\\).filter\\(k=>k.includes\\('eslint'\\)\\).join\\(','\\)||'NONE'\\); console.log\\('tiptap:', Object.keys\\(all\\).filter\\(k=>k.includes\\('tiptap'\\)\\).join\\(','\\)||'NONE'\\); console.log\\('prosemirror:', Object.keys\\(all\\).filter\\(k=>k.includes\\('prosemirror'\\)\\).join\\(','\\)||'NONE'\\); console.log\\('zod:', all.zod||'NONE'\\); console.log\\('xyflow:', all['@xyflow/react']||'NONE'\\); console.log\\('zustand:', all.zustand||'NONE'\\)\")"
+      "Bash(node -e \"const p=require\\('./package.json'\\); const all={...p.dependencies,...p.devDependencies}; console.log\\('eslint:', Object.keys\\(all\\).filter\\(k=>k.includes\\('eslint'\\)\\).join\\(','\\)||'NONE'\\); console.log\\('tiptap:', Object.keys\\(all\\).filter\\(k=>k.includes\\('tiptap'\\)\\).join\\(','\\)||'NONE'\\); console.log\\('prosemirror:', Object.keys\\(all\\).filter\\(k=>k.includes\\('prosemirror'\\)\\).join\\(','\\)||'NONE'\\); console.log\\('zod:', all.zod||'NONE'\\); console.log\\('xyflow:', all['@xyflow/react']||'NONE'\\); console.log\\('zustand:', all.zustand||'NONE'\\)\")",
+      "Bash(awk '{print \"real key length:\", length\\($0\\)}')",
+      "Bash(sed -n '/export type DocumentNodeData/,/^};/p' src/nodes/types.ts)",
+      "Bash(sed -n '/export type DataNodeData/,/^};/p' src/nodes/types.ts)",
+      "Bash(sed -n '/export type GroupNodeData/,/^};/p' src/nodes/types.ts)",
+      "Bash(grep -v '^\\\\s*/\\\\*')",
+      "Bash(git add *)",
+      "Bash(git -c user.name=Veljko -c user.email=veljkocciric@gmail.com commit -q -m ' *)"
     ]
   }
 }
