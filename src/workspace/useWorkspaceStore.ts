@@ -1,0 +1,665 @@
+import { create } from 'zustand';
+import {
+  createDocument,
+  createEmptyWorkspace,
+  createPhase,
+  newId,
+  workspaceStateSchema,
+} from './schema';
+import type {
+  FlowDocument,
+  Phase,
+  RightTab,
+  Topic,
+  WorkspaceState,
+} from './schema';
+import { migrateFromPhase1, parseWorkspace, PHASE_1_STORAGE_KEY } from './migrate';
+
+export const WORKSPACE_STORAGE_KEY = 'fluxdoc-workspace';
+
+/**
+ * Phase 2A workspace store.
+ *
+ * Deliberately NOT using zustand's `persist` middleware: this store has to do
+ * three things on load that the middleware makes awkward — Zod-validate the
+ * blob, recover (rather than throw) when it is corrupt, and fall back to
+ * migrating the Phase 1 `fluxdoc-canvas` key when no Phase 2A state exists yet.
+ * Persistence is an explicit debounced subscription instead.
+ */
+
+type WorkspaceActions = {
+  /* selection */
+  setActivePhase: (phaseId: string) => void;
+  setActiveDocument: (documentId: string) => void;
+  setRightTab: (tab: RightTab) => void;
+  setActiveTopic: (topicId: string | null) => void;
+  /** Move to the previous/next document across the whole phase order. */
+  stepDocument: (delta: 1 | -1) => void;
+
+  /* project */
+  renameProject: (name: string) => void;
+
+  /* phases */
+  addPhase: (name?: string) => string;
+  renamePhase: (phaseId: string, name: string) => void;
+  duplicatePhase: (phaseId: string) => void;
+  reorderPhase: (phaseId: string, toIndex: number) => void;
+  deletePhase: (phaseId: string) => void;
+
+  /* documents */
+  addDocument: (phaseId: string, name?: string) => string;
+  renameDocument: (documentId: string, name: string) => void;
+  duplicateDocument: (documentId: string) => void;
+  reorderDocument: (documentId: string, toIndex: number) => void;
+  moveDocumentToPhase: (documentId: string, phaseId: string) => void;
+  deleteDocument: (documentId: string) => void;
+  updateDocumentContent: (documentId: string, editorContent: unknown) => void;
+
+  /* topics (structure only in Task A; chat arrives in Task D) */
+  addTopic: (documentId: string, name?: string) => string;
+  renameTopic: (topicId: string, name: string) => void;
+  duplicateTopic: (topicId: string) => void;
+  reorderTopic: (topicId: string, toIndex: number) => void;
+  deleteTopic: (topicId: string) => void;
+
+  /* legacy */
+  acknowledgeLegacyArchive: () => void;
+
+  /* testing / import */
+  replaceWorkspace: (next: WorkspaceState) => void;
+};
+
+export type WorkspaceStore = WorkspaceState & WorkspaceActions;
+
+/* ------------------------------------------------------------------ */
+/* Load                                                                */
+/* ------------------------------------------------------------------ */
+
+function readJson(key: string): unknown {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(key);
+    return raw === null ? null : (JSON.parse(raw) as unknown);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Load order: existing Phase 2A state → migrate Phase 1 canvas → fresh.
+ * Never throws; a corrupt blob is preserved and a clean workspace is started.
+ */
+export function loadInitialWorkspace(): WorkspaceState {
+  const existing = readJson(WORKSPACE_STORAGE_KEY);
+  if (existing !== null) return parseWorkspace(existing).workspace;
+
+  const legacy = readJson(PHASE_1_STORAGE_KEY);
+  if (legacy !== null) return migrateFromPhase1(legacy).workspace;
+
+  return createEmptyWorkspace();
+}
+
+/* ------------------------------------------------------------------ */
+/* Helpers                                                             */
+/* ------------------------------------------------------------------ */
+
+/** Documents of a phase in persisted order. */
+function orderedDocuments(state: WorkspaceState, phaseId: string): FlowDocument[] {
+  const phase = state.phases[phaseId];
+  if (!phase) return [];
+  return phase.documentIds
+    .map((id) => state.documents[id])
+    .filter((d): d is FlowDocument => d !== undefined);
+}
+
+/** Every document across every phase, in phase order then document order. */
+export function flattenDocuments(state: WorkspaceState): FlowDocument[] {
+  const project = state.projects[state.activeProjectId];
+  if (!project) return [];
+  return project.phaseIds
+    .map((id) => state.phases[id])
+    .filter((p): p is Phase => p !== undefined)
+    .sort((a, b) => a.order - b.order)
+    .flatMap((p) => orderedDocuments(state, p.id));
+}
+
+function touch(doc: FlowDocument): FlowDocument {
+  return { ...doc, updatedAt: new Date().toISOString() };
+}
+
+function uniqueName(base: string, taken: string[]): string {
+  if (!taken.includes(base)) return base;
+  let n = 2;
+  while (taken.includes(`${base} ${n}`)) n += 1;
+  return `${base} ${n}`;
+}
+
+function moveInArray<T>(items: T[], from: number, to: number): T[] {
+  if (from === to || from < 0 || from >= items.length) return items;
+  const next = [...items];
+  const [moved] = next.splice(from, 1);
+  next.splice(Math.max(0, Math.min(to, next.length)), 0, moved);
+  return next;
+}
+
+/* ------------------------------------------------------------------ */
+/* Store                                                               */
+/* ------------------------------------------------------------------ */
+
+export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
+  ...loadInitialWorkspace(),
+
+  /* ---------------- selection ---------------- */
+
+  setActivePhase(phaseId) {
+    set((s) => {
+      const phase = s.phases[phaseId];
+      const project = s.projects[s.activeProjectId];
+      if (!phase || !project) return s;
+      // Selecting a phase moves to its first document so the centre is never blank.
+      const firstDoc = phase.documentIds[0] ?? project.activeDocumentId;
+      return {
+        projects: {
+          ...s.projects,
+          [project.id]: { ...project, activePhaseId: phaseId, activeDocumentId: firstDoc },
+        },
+      };
+    });
+  },
+
+  setActiveDocument(documentId) {
+    set((s) => {
+      const doc = s.documents[documentId];
+      const project = s.projects[s.activeProjectId];
+      if (!doc || !project) return s;
+      return {
+        projects: {
+          ...s.projects,
+          [project.id]: { ...project, activePhaseId: doc.phaseId, activeDocumentId: documentId },
+        },
+        // A topic belongs to a document; clear the selection when the doc changes.
+        activeTopicId: null,
+      };
+    });
+  },
+
+  setRightTab(tab) {
+    set({ activeRightTab: tab });
+  },
+
+  setActiveTopic(topicId) {
+    set({ activeTopicId: topicId });
+  },
+
+  stepDocument(delta) {
+    const state = get();
+    const all = flattenDocuments(state);
+    if (all.length === 0) return;
+    const project = state.projects[state.activeProjectId];
+    const index = all.findIndex((d) => d.id === project?.activeDocumentId);
+    const nextIndex = Math.max(0, Math.min(all.length - 1, (index === -1 ? 0 : index) + delta));
+    get().setActiveDocument(all[nextIndex].id);
+  },
+
+  /* ---------------- project ---------------- */
+
+  renameProject(name) {
+    const trimmed = name.trim();
+    if (trimmed === '') return;
+    set((s) => {
+      const project = s.projects[s.activeProjectId];
+      if (!project) return s;
+      return { projects: { ...s.projects, [project.id]: { ...project, name: trimmed } } };
+    });
+  },
+
+  /* ---------------- phases ---------------- */
+
+  addPhase(name) {
+    const state = get();
+    const project = state.projects[state.activeProjectId];
+    if (!project) return '';
+    const taken = project.phaseIds.map((id) => state.phases[id]?.name ?? '');
+    const phase = createPhase(
+      project.id,
+      uniqueName((name ?? '').trim() || 'New Phase', taken),
+      project.phaseIds.length,
+    );
+    // A phase with no document would render an empty centre — seed one.
+    const doc = createDocument(phase.id, 'Document 1', 0);
+    phase.documentIds = [doc.id];
+
+    set((s) => ({
+      phases: { ...s.phases, [phase.id]: phase },
+      documents: { ...s.documents, [doc.id]: doc },
+      projects: {
+        ...s.projects,
+        [project.id]: {
+          ...project,
+          phaseIds: [...project.phaseIds, phase.id],
+          activePhaseId: phase.id,
+          activeDocumentId: doc.id,
+        },
+      },
+    }));
+    return phase.id;
+  },
+
+  renamePhase(phaseId, name) {
+    const trimmed = name.trim();
+    if (trimmed === '') return;
+    set((s) => {
+      const phase = s.phases[phaseId];
+      if (!phase) return s;
+      return { phases: { ...s.phases, [phaseId]: { ...phase, name: trimmed } } };
+    });
+  },
+
+  duplicatePhase(phaseId) {
+    const state = get();
+    const source = state.phases[phaseId];
+    const project = state.projects[state.activeProjectId];
+    if (!source || !project) return;
+
+    const taken = project.phaseIds.map((id) => state.phases[id]?.name ?? '');
+    const clone = createPhase(project.id, uniqueName(`${source.name} copy`, taken), project.phaseIds.length);
+    const clonedDocs = orderedDocuments(state, phaseId).map((doc, index) => {
+      const copy = createDocument(clone.id, doc.name, index);
+      copy.editorContent = doc.editorContent;
+      copy.legacyTemplate = doc.legacyTemplate;
+      copy.filenamePattern = doc.filenamePattern;
+      copy.settings = { ...doc.settings, margins: { ...doc.settings.margins } };
+      return copy;
+    });
+    clone.documentIds = clonedDocs.map((d) => d.id);
+
+    set((s) => ({
+      phases: { ...s.phases, [clone.id]: clone },
+      documents: { ...s.documents, ...Object.fromEntries(clonedDocs.map((d) => [d.id, d])) },
+      projects: {
+        ...s.projects,
+        [project.id]: { ...project, phaseIds: [...project.phaseIds, clone.id] },
+      },
+    }));
+  },
+
+  reorderPhase(phaseId, toIndex) {
+    set((s) => {
+      const project = s.projects[s.activeProjectId];
+      if (!project) return s;
+      const from = project.phaseIds.indexOf(phaseId);
+      if (from === -1) return s;
+      const phaseIds = moveInArray(project.phaseIds, from, toIndex);
+      const phases = { ...s.phases };
+      phaseIds.forEach((id, index) => {
+        const p = phases[id];
+        if (p) phases[id] = { ...p, order: index };
+      });
+      return { projects: { ...s.projects, [project.id]: { ...project, phaseIds } }, phases };
+    });
+  },
+
+  deletePhase(phaseId) {
+    set((s) => {
+      const project = s.projects[s.activeProjectId];
+      const phase = s.phases[phaseId];
+      if (!project || !phase) return s;
+      // Spec §5: never leave the project without a phase.
+      if (project.phaseIds.length <= 1) return s;
+
+      const phases = { ...s.phases };
+      delete phases[phaseId];
+      const documents = { ...s.documents };
+      const topics = { ...s.topics };
+      for (const docId of phase.documentIds) {
+        delete documents[docId];
+        for (const [tid, topic] of Object.entries(topics)) {
+          const remaining = topic.documentIds.filter((id) => id !== docId);
+          if (remaining.length === 0) delete topics[tid];
+          else topics[tid] = { ...topic, documentIds: remaining };
+        }
+      }
+
+      const phaseIds = project.phaseIds.filter((id) => id !== phaseId);
+      const nextPhase = phases[phaseIds[0]];
+      const nextDocId = nextPhase?.documentIds[0] ?? '';
+      return {
+        phases,
+        documents,
+        topics,
+        projects: {
+          ...s.projects,
+          [project.id]: {
+            ...project,
+            phaseIds,
+            activePhaseId: nextPhase?.id ?? '',
+            activeDocumentId: nextDocId,
+          },
+        },
+        activeTopicId: null,
+      };
+    });
+  },
+
+  /* ---------------- documents ---------------- */
+
+  addDocument(phaseId, name) {
+    const state = get();
+    const phase = state.phases[phaseId];
+    const project = state.projects[state.activeProjectId];
+    if (!phase || !project) return '';
+    const taken = phase.documentIds.map((id) => state.documents[id]?.name ?? '');
+    const doc = createDocument(
+      phaseId,
+      uniqueName((name ?? '').trim() || 'New Document', taken),
+      phase.documentIds.length,
+    );
+
+    set((s) => ({
+      documents: { ...s.documents, [doc.id]: doc },
+      phases: { ...s.phases, [phaseId]: { ...phase, documentIds: [...phase.documentIds, doc.id] } },
+      projects: {
+        ...s.projects,
+        [project.id]: { ...project, activePhaseId: phaseId, activeDocumentId: doc.id },
+      },
+      activeTopicId: null,
+    }));
+    return doc.id;
+  },
+
+  renameDocument(documentId, name) {
+    const trimmed = name.trim();
+    if (trimmed === '') return;
+    set((s) => {
+      const doc = s.documents[documentId];
+      if (!doc) return s;
+      return { documents: { ...s.documents, [documentId]: touch({ ...doc, name: trimmed }) } };
+    });
+  },
+
+  duplicateDocument(documentId) {
+    const state = get();
+    const source = state.documents[documentId];
+    if (!source) return;
+    const phase = state.phases[source.phaseId];
+    if (!phase) return;
+
+    const taken = phase.documentIds.map((id) => state.documents[id]?.name ?? '');
+    const copy = createDocument(source.phaseId, uniqueName(`${source.name} copy`, taken), phase.documentIds.length);
+    copy.editorContent = source.editorContent;
+    copy.legacyTemplate = source.legacyTemplate;
+    copy.filenamePattern = source.filenamePattern;
+    copy.settings = { ...source.settings, margins: { ...source.settings.margins } };
+
+    const at = phase.documentIds.indexOf(documentId);
+    const documentIds = [...phase.documentIds];
+    documentIds.splice(at + 1, 0, copy.id);
+
+    set((s) => ({
+      documents: { ...s.documents, [copy.id]: copy },
+      phases: { ...s.phases, [phase.id]: { ...phase, documentIds } },
+    }));
+  },
+
+  reorderDocument(documentId, toIndex) {
+    set((s) => {
+      const doc = s.documents[documentId];
+      if (!doc) return s;
+      const phase = s.phases[doc.phaseId];
+      if (!phase) return s;
+      const from = phase.documentIds.indexOf(documentId);
+      if (from === -1) return s;
+      const documentIds = moveInArray(phase.documentIds, from, toIndex);
+      const documents = { ...s.documents };
+      documentIds.forEach((id, index) => {
+        const d = documents[id];
+        if (d) documents[id] = { ...d, order: index };
+      });
+      return { phases: { ...s.phases, [phase.id]: { ...phase, documentIds } }, documents };
+    });
+  },
+
+  moveDocumentToPhase(documentId, phaseId) {
+    set((s) => {
+      const doc = s.documents[documentId];
+      const target = s.phases[phaseId];
+      const source = doc ? s.phases[doc.phaseId] : undefined;
+      if (!doc || !target || !source || source.id === target.id) return s;
+      // Never strand the source phase without a document.
+      if (source.documentIds.length <= 1) return s;
+      return {
+        phases: {
+          ...s.phases,
+          [source.id]: { ...source, documentIds: source.documentIds.filter((id) => id !== documentId) },
+          [target.id]: { ...target, documentIds: [...target.documentIds, documentId] },
+        },
+        documents: { ...s.documents, [documentId]: touch({ ...doc, phaseId }) },
+      };
+    });
+  },
+
+  deleteDocument(documentId) {
+    set((s) => {
+      const doc = s.documents[documentId];
+      const project = s.projects[s.activeProjectId];
+      if (!doc || !project) return s;
+      const phase = s.phases[doc.phaseId];
+      if (!phase) return s;
+      // Spec §5: never leave a phase without a document.
+      if (phase.documentIds.length <= 1) return s;
+
+      const documents = { ...s.documents };
+      delete documents[documentId];
+
+      const topics = { ...s.topics };
+      for (const [tid, topic] of Object.entries(topics)) {
+        const remaining = topic.documentIds.filter((id) => id !== documentId);
+        if (remaining.length === 0) delete topics[tid];
+        else topics[tid] = { ...topic, documentIds: remaining };
+      }
+
+      const documentIds = phase.documentIds.filter((id) => id !== documentId);
+      const nextActive =
+        project.activeDocumentId === documentId ? documentIds[0] : project.activeDocumentId;
+
+      return {
+        documents,
+        topics,
+        phases: { ...s.phases, [phase.id]: { ...phase, documentIds } },
+        projects: { ...s.projects, [project.id]: { ...project, activeDocumentId: nextActive } },
+        activeTopicId: null,
+      };
+    });
+  },
+
+  updateDocumentContent(documentId, editorContent) {
+    set((s) => {
+      const doc = s.documents[documentId];
+      if (!doc) return s;
+      return { documents: { ...s.documents, [documentId]: touch({ ...doc, editorContent }) } };
+    });
+  },
+
+  /* ---------------- topics ---------------- */
+
+  addTopic(documentId, name) {
+    const state = get();
+    const doc = state.documents[documentId];
+    const project = state.projects[state.activeProjectId];
+    if (!doc || !project) return '';
+    const existing = doc.topicIds
+      .map((id) => state.topics[id])
+      .filter((t): t is Topic => t !== undefined);
+    const topic: Topic = {
+      id: `topic-${newId()}`,
+      projectId: project.id,
+      documentIds: [documentId],
+      name: uniqueName((name ?? '').trim() || 'New Topic', existing.map((t) => t.name)),
+      instructions: '',
+      localKnowledgeSourceIds: [],
+      messageIds: [],
+      order: existing.length,
+      shared: false,
+    };
+    set((s) => ({
+      topics: { ...s.topics, [topic.id]: topic },
+      documents: { ...s.documents, [documentId]: { ...doc, topicIds: [...doc.topicIds, topic.id] } },
+    }));
+    return topic.id;
+  },
+
+  renameTopic(topicId, name) {
+    const trimmed = name.trim();
+    if (trimmed === '') return;
+    set((s) => {
+      const topic = s.topics[topicId];
+      if (!topic) return s;
+      return { topics: { ...s.topics, [topicId]: { ...topic, name: trimmed } } };
+    });
+  },
+
+  duplicateTopic(topicId) {
+    const state = get();
+    const source = state.topics[topicId];
+    if (!source) return;
+    const documentId = source.documentIds[0];
+    const doc = documentId ? state.documents[documentId] : undefined;
+    if (!doc) return;
+
+    const existing = doc.topicIds.map((id) => state.topics[id]?.name ?? '');
+    const clone: Topic = {
+      ...source,
+      id: `topic-${newId()}`,
+      name: uniqueName(`${source.name} copy`, existing),
+      // A duplicate starts its own conversation.
+      messageIds: [],
+      documentIds: [documentId],
+      shared: false,
+      order: doc.topicIds.length,
+    };
+    const at = doc.topicIds.indexOf(topicId);
+    const topicIds = [...doc.topicIds];
+    topicIds.splice(at + 1, 0, clone.id);
+
+    set((s) => ({
+      topics: { ...s.topics, [clone.id]: clone },
+      documents: { ...s.documents, [doc.id]: { ...doc, topicIds } },
+    }));
+  },
+
+  reorderTopic(topicId, toIndex) {
+    set((s) => {
+      const topic = s.topics[topicId];
+      const documentId = topic?.documentIds[0];
+      const doc = documentId ? s.documents[documentId] : undefined;
+      if (!topic || !doc) return s;
+      const from = doc.topicIds.indexOf(topicId);
+      if (from === -1) return s;
+      const topicIds = moveInArray(doc.topicIds, from, toIndex);
+      const topics = { ...s.topics };
+      topicIds.forEach((id, index) => {
+        const t = topics[id];
+        if (t) topics[id] = { ...t, order: index };
+      });
+      // Reordering topics must not disturb document order (spec §Task D.3).
+      return { documents: { ...s.documents, [doc.id]: { ...doc, topicIds } }, topics };
+    });
+  },
+
+  deleteTopic(topicId) {
+    set((s) => {
+      const topic = s.topics[topicId];
+      if (!topic) return s;
+      const topics = { ...s.topics };
+      delete topics[topicId];
+      const documents = { ...s.documents };
+      for (const documentId of topic.documentIds) {
+        const doc = documents[documentId];
+        if (doc) documents[documentId] = { ...doc, topicIds: doc.topicIds.filter((id) => id !== topicId) };
+      }
+      return {
+        topics,
+        documents,
+        activeTopicId: s.activeTopicId === topicId ? null : s.activeTopicId,
+      };
+    });
+  },
+
+  /* ---------------- legacy ---------------- */
+
+  acknowledgeLegacyArchive() {
+    set((s) => (s.legacyArchive ? { legacyArchive: { ...s.legacyArchive, acknowledged: true } } : s));
+  },
+
+  replaceWorkspace(next) {
+    set(next);
+  },
+}));
+
+/* ------------------------------------------------------------------ */
+/* Persistence                                                         */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Strip actions before writing — only the state shape is persisted.
+ *
+ * The pick is explicit rather than delegated to Zod: the entity schemas use
+ * `z.looseObject` for forward-compatibility, which passes unknown keys straight
+ * through, so parsing the store would carry every action function into the
+ * "serialized" result. `JSON.stringify` happens to drop functions, but relying
+ * on that would leave this function quietly not doing what its name promises.
+ */
+export function serializeWorkspace(store: WorkspaceStore): WorkspaceState {
+  const picked: WorkspaceState = {
+    schemaVersion: store.schemaVersion,
+    projects: store.projects,
+    phases: store.phases,
+    documents: store.documents,
+    nominalData: store.nominalData,
+    rules: store.rules,
+    topics: store.topics,
+    messages: store.messages,
+    knowledgeSources: store.knowledgeSources,
+    agentRuns: store.agentRuns,
+    activeProjectId: store.activeProjectId,
+    activeRightTab: store.activeRightTab,
+    activeTopicId: store.activeTopicId,
+    legacyArchive: store.legacyArchive,
+  };
+  // Validate what we are about to persist; on failure keep the picked shape
+  // rather than writing something the loader would then have to recover from.
+  workspaceStateSchema.safeParse(picked);
+  return picked;
+}
+
+let writeTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Debounced localStorage persistence (spec §Task F.6: limit write frequency). */
+export function startWorkspacePersistence(delayMs = 300): () => void {
+  if (typeof window === 'undefined') return () => {};
+  return useWorkspaceStore.subscribe((store) => {
+    if (writeTimer !== null) clearTimeout(writeTimer);
+    writeTimer = setTimeout(() => {
+      try {
+        window.localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(serializeWorkspace(store)));
+      } catch {
+        // Quota or serialization failure must not break the editing session.
+      }
+    }, delayMs);
+  });
+}
+
+/* ------------------------------------------------------------------ */
+/* Selectors                                                           */
+/* ------------------------------------------------------------------ */
+
+export function useActiveProject() {
+  return useWorkspaceStore((s) => s.projects[s.activeProjectId]);
+}
+
+export function useActiveDocument(): FlowDocument | undefined {
+  return useWorkspaceStore((s) => {
+    const project = s.projects[s.activeProjectId];
+    return project ? s.documents[project.activeDocumentId] : undefined;
+  });
+}

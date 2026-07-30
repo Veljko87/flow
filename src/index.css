@@ -1,96 +1,115 @@
 @import 'tailwindcss';
 
-/* ---- semantic theme tokens --------------------------------------------- */
-/* Light is the default; `.dark` on <html> switches the palette.            */
+/* =======================================================================
+   EDITORIAL UTILITY WORKSPACE
+   Authoritative visual system for Phase 2A (PHASE_2A_PAGE_EDITOR_REDESIGN.md
+   §26). Replaces the Phase 1 "Glassmorphic Slate" canvas styling.
+
+   Principles: document-first, monochrome by default, compact and
+   information-dense, minimal decoration, structure through spacing /
+   alignment / borders / contrast.
+
+   Explicitly removed: glassmorphism, frosted translucency, dotted canvas,
+   node cards, gradients, glowing UI, oversized rounded cards, decorative
+   shadows, connection lines, propagation pulses.
+
+   Blue is reserved for selection, focus, active editing, drag targets,
+   insertion points, and active-document emphasis. It is never decorative.
+   ======================================================================= */
 
 :root {
-  --surface: #f6f6f4;
-  --surface-glass: rgba(255, 255, 255, 0.68);
-  --surface-raised: rgba(255, 255, 255, 0.72);
-  --surface-hover: rgba(255, 255, 255, 0.92);
-  --border: rgba(226, 232, 240, 0.9);
-  --border-glass: rgba(255, 255, 255, 0.8);
-  --text-primary: #1e293b;
-  --text-secondary: #475569;
-  --text-faint: #94a3b8;
-  --text-mono: #334155;
-  --accent: #6366f1;
-  --accent-soft: rgba(99, 102, 241, 0.12);
-  --canvas-grid: #cfd4dc;
-  --edge: #94a3b8;
-  --danger: #be123c;
-  --danger-bg: rgba(255, 241, 242, 0.85);
-  --danger-border: rgba(254, 205, 211, 0.9);
-  --ok: #047857;
-  --warn-bg: #fef3c7;
-  --warn-border: #fcd34d;
-  --warn-text: #92400e;
-  --chip-bg: rgba(238, 242, 255, 0.9);
-  --chip-border: rgba(199, 210, 254, 0.9);
-  --chip-text: #4338ca;
-  --handle-string: #0284c7;
-  --handle-number: #059669;
-  --handle-table: #7c3aed;
-  --handle-image: #db2777;
-  --handle-html: #d97706;
-  --handle-context: #0891b2;
-  --handle-ring: #ffffff;
-  --shadow-glass: 0 8px 30px rgba(2, 6, 23, 0.08);
-  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+  --app-background: #e7e7e7;
+  --workspace-background: #e3e3e3;
+  --panel-background: #ededed;
+  --panel-raised: #f4f4f4;
+  --page-background: #ffffff;
+  --input-background: #ffffff;
+
+  --text-primary: #111111;
+  --text-secondary: #4f4f4f;
+  --text-muted: #8a8a8a;
+  --text-disabled: #b5b5b5;
+
+  --border-subtle: #d8d8d8;
+  --border-default: #c8c8c8;
+  --border-strong: #999999;
+
+  --accent: #2f7df6;
+  --accent-hover: #1d6fe8;
+  --accent-soft: #eaf2ff;
+  --accent-border: #67a0ff;
+
+  --danger: #c83b3b;
+  --warning: #a66b00;
+  --success: #28794d;
+
+  --selection-background: #dceaff;
+  --hover-background: #f7f7f7;
+  --active-background: #ffffff;
+
+  --shadow-page: 0 1px 3px rgb(0 0 0 / 0.12);
+  --shadow-overlay: 0 8px 24px rgb(0 0 0 / 0.14);
 }
 
-/* Neutral black/gray — deliberately desaturated (no blue undertone) so the
-   canvas reads as true dark-mode, not "dark blue". Status/type/accent colors
-   stay intentionally saturated; only the structural surface/text/border scale
-   is neutral. */
+/*
+  Light mode is authoritative for Phase 2A (§28). Dark mode is retained only
+  as flat dark neutrals — no glassmorphism — and the document page stays white
+  in every theme, because the page is paper, not UI.
+*/
 .dark {
-  --surface: #0a0a0a;
-  --surface-glass: rgba(20, 20, 20, 0.62);
-  --surface-raised: rgba(38, 38, 38, 0.55);
-  --surface-hover: rgba(64, 64, 64, 0.6);
-  --border: rgba(64, 64, 64, 0.75);
-  --border-glass: rgba(163, 163, 163, 0.16);
+  --app-background: #1a1a1a;
+  --workspace-background: #161616;
+  --panel-background: #202020;
+  --panel-raised: #262626;
+  --input-background: #2a2a2a;
+
   --text-primary: #ededed;
-  --text-secondary: #d4d4d4;
-  --text-faint: #737373;
-  --text-mono: #d4d4d4;
-  --accent: #818cf8;
-  --accent-soft: rgba(129, 140, 248, 0.18);
-  --canvas-grid: #262626;
-  --edge: #525252;
-  --danger: #fda4af;
-  --danger-bg: rgba(76, 29, 37, 0.5);
-  --danger-border: rgba(159, 18, 57, 0.5);
-  --ok: #6ee7b7;
-  --warn-bg: rgba(120, 53, 15, 0.4);
-  --warn-border: #b45309;
-  --warn-text: #fcd34d;
-  --chip-bg: rgba(99, 102, 241, 0.16);
-  --chip-border: rgba(129, 140, 248, 0.35);
-  --chip-text: #c7d2fe;
-  --handle-string: #38bdf8;
-  --handle-number: #34d399;
-  --handle-table: #a78bfa;
-  --handle-image: #f472b6;
-  --handle-html: #fbbf24;
-  --handle-context: #22d3ee;
-  --handle-ring: #0a0a0a;
-  --shadow-glass: 0 8px 30px rgba(0, 0, 0, 0.45);
-  --shadow-inset: inset 0 1px 0 rgba(163, 163, 163, 0.08);
+  --text-secondary: #b4b4b4;
+  --text-muted: #8a8a8a;
+  --text-disabled: #5c5c5c;
+
+  --border-subtle: #303030;
+  --border-default: #3a3a3a;
+  --border-strong: #575757;
+
+  --accent-soft: #17263c;
+  --selection-background: #1c3352;
+  --hover-background: #262626;
+  --active-background: #2e2e2e;
+
+  --shadow-page: 0 1px 3px rgb(0 0 0 / 0.5);
+  --shadow-overlay: 0 8px 24px rgb(0 0 0 / 0.55);
 }
 
 @theme inline {
   --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', monospace;
-  --color-surface: var(--surface);
-  --color-raised: var(--surface-raised);
+  /* The document body is Arial per §26 — deliberately not the UI font. */
+  --font-document: Arial, Helvetica, sans-serif;
+
+  --color-app: var(--app-background);
+  --color-workspace: var(--workspace-background);
+  --color-panel: var(--panel-background);
+  --color-raised: var(--panel-raised);
+  --color-page: var(--page-background);
+  --color-field: var(--input-background);
+
   --color-ink: var(--text-primary);
   --color-ink-2: var(--text-secondary);
-  --color-ink-3: var(--text-faint);
+  --color-ink-3: var(--text-muted);
+  --color-ink-4: var(--text-disabled);
+
+  --color-line-subtle: var(--border-subtle);
+  --color-line: var(--border-default);
+  --color-line-strong: var(--border-strong);
+
   --color-accent: var(--accent);
-  --color-line: var(--border);
+  --color-accent-soft: var(--accent-soft);
+  --color-accent-border: var(--accent-border);
+
   --color-danger: var(--danger);
-  --color-ok: var(--ok);
+  --color-warning: var(--warning);
+  --color-success: var(--success);
 }
 
 html,
@@ -102,390 +121,207 @@ body,
 body {
   margin: 0;
   font-family: var(--font-sans);
+  font-size: 12px;
   -webkit-font-smoothing: antialiased;
-  background: var(--surface);
+  background: var(--app-background);
   color: var(--text-primary);
+  /* The whole application must never scroll horizontally (§5). Only the
+     designated navigation strips may. */
+  overflow: hidden;
 }
 
-/* ---- glassmorphic chrome ------------------------------------------------ */
-
-.glass {
-  background: var(--surface-glass);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border: 1px solid var(--border-glass);
-  box-shadow: var(--shadow-glass), var(--shadow-inset);
+::selection {
+  background: var(--selection-background);
 }
 
-/* Selection visual, shared by nodes and groups: a solid blue border plus a
-   soft translucent ring outside it, obvious for both single and multi-select. */
-.node-selected,
-.group-shell.node-selected {
-  box-shadow:
-    0 0 0 2px var(--accent),
-    0 0 0 6px var(--accent-soft),
-    var(--shadow-glass);
+/* ---- primitives --------------------------------------------------------- */
+
+.panel {
+  background: var(--panel-background);
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
 }
 
 .field {
   width: 100%;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-raised);
-  padding: 4px 8px;
+  border: 1px solid var(--border-default);
+  border-radius: 4px;
+  background: var(--input-background);
+  padding: 3px 7px;
   font-size: 11px;
-  color: var(--text-mono);
+  color: var(--text-primary);
   outline: none;
-  transition:
-    border-color 0.15s,
-    box-shadow 0.15s;
+  transition: border-color 140ms, box-shadow 140ms;
 }
 
 .field:focus {
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}
+
+.field::placeholder {
+  color: var(--text-disabled);
 }
 
 .field-mono {
   font-family: var(--font-mono);
 }
 
-.cfg-label {
-  font-family: var(--font-mono);
-  font-size: 8.5px;
+/* Structural label — uppercase used sparingly, per §26. */
+.label {
+  font-size: 10px;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--text-faint);
+  color: var(--text-muted);
 }
 
 .icon-btn {
-  border-radius: 12px;
-  padding: 8px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  padding: 4px;
   color: var(--text-secondary);
-  transition:
-    background 0.15s,
-    color 0.15s;
+  transition: background 140ms, color 140ms;
 }
 
 .icon-btn:hover {
-  background: var(--surface-hover);
+  background: var(--hover-background);
+  color: var(--text-primary);
+}
+
+.icon-btn:focus-visible,
+.field:focus-visible,
+button:focus-visible,
+[role='tab']:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.icon-btn[aria-pressed='true'],
+.icon-btn.is-active {
+  background: var(--accent-soft);
   color: var(--accent);
 }
 
-.list-item {
+.icon-btn:disabled {
+  color: var(--text-disabled);
+  pointer-events: none;
+}
+
+/* Compact list row used by nav strips, topic lists, and the data sheet. */
+.row {
   display: flex;
   align-items: center;
   gap: 6px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--surface-raised);
-  padding: 4px 8px;
-  font-size: 10px;
-  color: var(--text-secondary);
-}
-
-.var-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 7px;
-  border-radius: 999px;
-  background: var(--chip-bg);
-  border: 1px solid var(--chip-border);
-  color: var(--chip-text);
-  font-family: var(--font-mono);
-  font-size: 9.5px;
-  cursor: pointer;
-  transition: filter 0.15s;
-}
-
-.var-chip:hover {
-  filter: brightness(1.06);
-}
-
-/* Connected-source pill, not yet referenced in the document template. */
-.var-chip.unreferenced {
-  background: var(--surface-raised);
-  border-color: var(--border);
-  color: var(--text-faint);
-}
-
-.chip-missing {
-  display: inline-block;
-  padding: 0 6px;
-  margin: 0 1px;
-  border-radius: 6px;
-  background: var(--warn-bg);
-  border: 1px solid var(--warn-border);
-  color: var(--warn-text);
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1.6;
-}
-
-.error-box {
-  border-radius: 8px;
-  border: 1px solid var(--danger-border);
-  background: var(--danger-bg);
-  padding: 6px 8px;
-  font-family: var(--font-mono);
-  font-size: 10px;
-  line-height: 1.6;
-  white-space: pre-wrap;
-  color: var(--danger);
-}
-
-/* ---- document preview: theme-INDEPENDENT — the document is paper -------- */
-
-.doc-preview {
-  background: #ffffff;
-  border: 1px solid #e2e8f0;
-  border-radius: 10px;
-  padding: 14px 16px;
-  min-height: 90px;
+  border-radius: 4px;
+  padding: 4px 6px;
   font-size: 11px;
-  line-height: 1.7;
-  color: #334155;
-  white-space: pre-wrap;
-  word-break: break-word;
-  box-shadow: 0 1px 2px rgba(2, 6, 23, 0.05);
-}
-
-.doc-preview .chip-missing {
-  background: #fef3c7;
-  border-color: #fcd34d;
-  color: #92400e;
-}
-
-.doc-preview table,
-.doc-print table {
-  border-collapse: collapse;
-  margin: 6px 0;
-  white-space: normal;
-}
-
-.doc-preview th,
-.doc-preview td,
-.doc-print th,
-.doc-print td {
-  border: 1px solid #cbd5e1;
-  padding: 3px 10px;
-  font-size: 10px;
-  color: #334155;
-  text-align: left;
-}
-
-.doc-preview th,
-.doc-print th {
-  font-weight: 600;
-  background: #f1f5f9;
-}
-
-.doc-preview td.num,
-.doc-print td.num {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.doc-preview tr.doc-footer td,
-.doc-print tr.doc-footer td {
-  font-weight: 600;
-  border-top: 2px solid #64748b;
-}
-
-.doc-preview img,
-.doc-print img {
-  max-width: 100%;
-  vertical-align: middle;
-}
-
-/* ---- full-page editor: in-place image islands + manual page breaks ------ */
-
-.tpl-image-wrap {
-  display: block;
-  position: relative;
-  margin: 8px 0;
-  line-height: 0;
-}
-
-.tpl-image-wrap[data-align='center'] {
-  text-align: center;
-}
-
-.tpl-image-wrap[data-align='right'] {
-  text-align: right;
-}
-
-.tpl-image-wrap img {
-  display: inline-block;
-  max-width: 100%;
-}
-
-.tpl-image-wrap.selected img {
-  outline: 2px solid #6366f1;
-  outline-offset: 2px;
-}
-
-.tpl-image-handle {
-  position: absolute;
-  right: 4px;
-  bottom: 4px;
-  width: 11px;
-  height: 11px;
-  background: #6366f1;
-  border: 2px solid #ffffff;
-  border-radius: 2px;
-  cursor: nwse-resize;
-  display: none;
-}
-
-.tpl-image-wrap.selected .tpl-image-handle {
-  display: block;
-}
-
-.page-break {
-  position: relative;
-  border-top: 2px dashed #cbd5e1;
-  margin: 20px 0;
-  height: 0;
-}
-
-.page-break::after {
-  content: 'Page break';
-  position: absolute;
-  top: -8px;
-  left: 8px;
-  background: #ffffff;
-  padding: 0 6px;
-  font-family: monospace;
-  font-size: 9px;
-  color: #94a3b8;
-}
-
-/* ---- toasts -------------------------------------------------------------- */
-
-.toast {
-  animation: toast-in 0.18s ease-out;
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  border-radius: 12px;
-  border: 1px solid var(--border);
-  background: var(--surface-glass);
   color: var(--text-secondary);
-  box-shadow: var(--shadow-glass);
-}
-
-.toast-error {
-  border-color: var(--danger-border);
-  background: var(--danger-bg);
-  color: var(--danger);
-}
-
-@keyframes toast-in {
-  from {
-    opacity: 0;
-    transform: translateY(8px) scale(0.98);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* ---- react flow overrides ------------------------------------------------ */
-
-.react-flow__handle {
-  width: 10px;
-  height: 10px;
-  border: 2px solid var(--handle-ring);
-  box-shadow: 0 1px 3px rgba(2, 6, 23, 0.25);
-}
-
-.react-flow__edge-path,
-.react-flow__connection-path {
-  stroke: var(--edge);
-  stroke-width: 1.5;
-  stroke-linecap: round;
-}
-
-.react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--accent);
-}
-
-.edge-pulse .react-flow__edge-path {
-  stroke: var(--accent) !important;
-  stroke-dasharray: 5 7;
-  animation: flux-dash 0.7s linear infinite;
-}
-
-@keyframes flux-dash {
-  to {
-    stroke-dashoffset: -24;
-  }
-}
-
-.react-flow__minimap {
-  border-radius: 12px;
-  overflow: hidden;
-  background: var(--surface-glass);
-  box-shadow: var(--shadow-glass);
-}
-
-.react-flow__minimap-mask {
-  fill: var(--accent-soft);
-}
-
-.react-flow__minimap-node {
-  fill: var(--border);
-}
-
-.react-flow__controls {
-  border-radius: 10px;
-  overflow: hidden;
-  box-shadow: var(--shadow-glass);
-}
-
-.react-flow__controls-button {
-  background: var(--surface-raised);
-  backdrop-filter: blur(8px);
-  border-bottom: 1px solid var(--border);
-}
-
-.react-flow__controls-button svg {
-  fill: var(--text-secondary);
-}
-
-.react-flow__attribution {
-  background: transparent;
-  color: var(--text-faint);
-}
-
-/* ---- canvas tool cursors (ToolDock: select vs hand/pan) ------------------ */
-
-.react-flow.tool-select .react-flow__pane {
   cursor: default;
+  transition: background 140ms, color 140ms;
 }
 
-.react-flow.tool-hand .react-flow__pane {
-  cursor: grab;
+.row:hover {
+  background: var(--hover-background);
 }
 
-.react-flow.tool-hand .react-flow__pane:active {
-  cursor: grabbing;
+.row.is-active {
+  background: var(--selection-background);
+  color: var(--text-primary);
 }
 
-/* ---- resize handles: corners only, small + subtle (no edge-midpoint dots) */
+/*
+  Hover/focus-revealed controls. Visibility is toggled with opacity rather
+  than display so the row never changes height when actions appear (§12).
+*/
+.row-action {
+  opacity: 0;
+  transition: opacity 140ms;
+}
 
-.react-flow__resize-control.handle {
-  width: 6px;
-  height: 6px;
-  border: 1.5px solid var(--surface);
+.row:hover .row-action,
+.row:focus-within .row-action,
+.row-action:focus-visible {
+  opacity: 1;
+}
+
+/* ---- document page ------------------------------------------------------ */
+
+/*
+  The page is paper: white in every theme, near-square corners, one subtle
+  shadow, and the only element in the app allowed a shadow of substance.
+*/
+.page {
+  background: #ffffff;
+  color: #111111;
   border-radius: 2px;
-  background-color: var(--accent);
+  box-shadow: var(--shadow-page);
+  font-family: var(--font-document);
 }
 
-.react-flow__resize-control.handle.top:not(.left):not(.right),
-.react-flow__resize-control.handle.bottom:not(.left):not(.right),
-.react-flow__resize-control.handle.left:not(.top):not(.bottom),
-.react-flow__resize-control.handle.right:not(.top):not(.bottom) {
-  display: none;
+/* ---- scrollbars --------------------------------------------------------- */
+
+.thin-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.thin-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.thin-scroll::-webkit-scrollbar-thumb {
+  background: var(--border-default);
+  border-radius: 4px;
+}
+
+.thin-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Horizontal navigation strips scroll; nothing else does (§5). */
+.h-strip {
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+}
+
+/* ---- motion ------------------------------------------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* ---- print -------------------------------------------------------------- */
+
+/*
+  Print contains only document page content (§25). Application chrome is
+  hidden here as a safety net; the print pipeline in src/export/pdf.ts renders
+  into its own isolated iframe document.
+*/
+@media print {
+  body {
+    background: #ffffff;
+    overflow: visible;
+  }
+
+  .no-print,
+  .app-chrome {
+    display: none !important;
+  }
+
+  .page {
+    box-shadow: none;
+    border-radius: 0;
+    margin: 0;
+  }
 }
