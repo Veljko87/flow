@@ -1,0 +1,491 @@
+@import 'tailwindcss';
+
+/* ---- semantic theme tokens --------------------------------------------- */
+/* Light is the default; `.dark` on <html> switches the palette.            */
+
+:root {
+  --surface: #f6f6f4;
+  --surface-glass: rgba(255, 255, 255, 0.68);
+  --surface-raised: rgba(255, 255, 255, 0.72);
+  --surface-hover: rgba(255, 255, 255, 0.92);
+  --border: rgba(226, 232, 240, 0.9);
+  --border-glass: rgba(255, 255, 255, 0.8);
+  --text-primary: #1e293b;
+  --text-secondary: #475569;
+  --text-faint: #94a3b8;
+  --text-mono: #334155;
+  --accent: #6366f1;
+  --accent-soft: rgba(99, 102, 241, 0.12);
+  --canvas-grid: #cfd4dc;
+  --edge: #94a3b8;
+  --danger: #be123c;
+  --danger-bg: rgba(255, 241, 242, 0.85);
+  --danger-border: rgba(254, 205, 211, 0.9);
+  --ok: #047857;
+  --warn-bg: #fef3c7;
+  --warn-border: #fcd34d;
+  --warn-text: #92400e;
+  --chip-bg: rgba(238, 242, 255, 0.9);
+  --chip-border: rgba(199, 210, 254, 0.9);
+  --chip-text: #4338ca;
+  --handle-string: #0284c7;
+  --handle-number: #059669;
+  --handle-table: #7c3aed;
+  --handle-image: #db2777;
+  --handle-html: #d97706;
+  --handle-context: #0891b2;
+  --handle-ring: #ffffff;
+  --shadow-glass: 0 8px 30px rgba(2, 6, 23, 0.08);
+  --shadow-inset: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+}
+
+/* Neutral black/gray — deliberately desaturated (no blue undertone) so the
+   canvas reads as true dark-mode, not "dark blue". Status/type/accent colors
+   stay intentionally saturated; only the structural surface/text/border scale
+   is neutral. */
+.dark {
+  --surface: #0a0a0a;
+  --surface-glass: rgba(20, 20, 20, 0.62);
+  --surface-raised: rgba(38, 38, 38, 0.55);
+  --surface-hover: rgba(64, 64, 64, 0.6);
+  --border: rgba(64, 64, 64, 0.75);
+  --border-glass: rgba(163, 163, 163, 0.16);
+  --text-primary: #ededed;
+  --text-secondary: #d4d4d4;
+  --text-faint: #737373;
+  --text-mono: #d4d4d4;
+  --accent: #818cf8;
+  --accent-soft: rgba(129, 140, 248, 0.18);
+  --canvas-grid: #262626;
+  --edge: #525252;
+  --danger: #fda4af;
+  --danger-bg: rgba(76, 29, 37, 0.5);
+  --danger-border: rgba(159, 18, 57, 0.5);
+  --ok: #6ee7b7;
+  --warn-bg: rgba(120, 53, 15, 0.4);
+  --warn-border: #b45309;
+  --warn-text: #fcd34d;
+  --chip-bg: rgba(99, 102, 241, 0.16);
+  --chip-border: rgba(129, 140, 248, 0.35);
+  --chip-text: #c7d2fe;
+  --handle-string: #38bdf8;
+  --handle-number: #34d399;
+  --handle-table: #a78bfa;
+  --handle-image: #f472b6;
+  --handle-html: #fbbf24;
+  --handle-context: #22d3ee;
+  --handle-ring: #0a0a0a;
+  --shadow-glass: 0 8px 30px rgba(0, 0, 0, 0.45);
+  --shadow-inset: inset 0 1px 0 rgba(163, 163, 163, 0.08);
+}
+
+@theme inline {
+  --font-sans: 'Inter Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono Variable', ui-monospace, 'Cascadia Mono', monospace;
+  --color-surface: var(--surface);
+  --color-raised: var(--surface-raised);
+  --color-ink: var(--text-primary);
+  --color-ink-2: var(--text-secondary);
+  --color-ink-3: var(--text-faint);
+  --color-accent: var(--accent);
+  --color-line: var(--border);
+  --color-danger: var(--danger);
+  --color-ok: var(--ok);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  -webkit-font-smoothing: antialiased;
+  background: var(--surface);
+  color: var(--text-primary);
+}
+
+/* ---- glassmorphic chrome ------------------------------------------------ */
+
+.glass {
+  background: var(--surface-glass);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid var(--border-glass);
+  box-shadow: var(--shadow-glass), var(--shadow-inset);
+}
+
+/* Selection visual, shared by nodes and groups: a solid blue border plus a
+   soft translucent ring outside it, obvious for both single and multi-select. */
+.node-selected,
+.group-shell.node-selected {
+  box-shadow:
+    0 0 0 2px var(--accent),
+    0 0 0 6px var(--accent-soft),
+    var(--shadow-glass);
+}
+
+.field {
+  width: 100%;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--text-mono);
+  outline: none;
+  transition:
+    border-color 0.15s,
+    box-shadow 0.15s;
+}
+
+.field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.field-mono {
+  font-family: var(--font-mono);
+}
+
+.cfg-label {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-faint);
+}
+
+.icon-btn {
+  border-radius: 12px;
+  padding: 8px;
+  color: var(--text-secondary);
+  transition:
+    background 0.15s,
+    color 0.15s;
+}
+
+.icon-btn:hover {
+  background: var(--surface-hover);
+  color: var(--accent);
+}
+
+.list-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-raised);
+  padding: 4px 8px;
+  font-size: 10px;
+  color: var(--text-secondary);
+}
+
+.var-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--chip-bg);
+  border: 1px solid var(--chip-border);
+  color: var(--chip-text);
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  cursor: pointer;
+  transition: filter 0.15s;
+}
+
+.var-chip:hover {
+  filter: brightness(1.06);
+}
+
+/* Connected-source pill, not yet referenced in the document template. */
+.var-chip.unreferenced {
+  background: var(--surface-raised);
+  border-color: var(--border);
+  color: var(--text-faint);
+}
+
+.chip-missing {
+  display: inline-block;
+  padding: 0 6px;
+  margin: 0 1px;
+  border-radius: 6px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  color: var(--warn-text);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.6;
+}
+
+.error-box {
+  border-radius: 8px;
+  border: 1px solid var(--danger-border);
+  background: var(--danger-bg);
+  padding: 6px 8px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  color: var(--danger);
+}
+
+/* ---- document preview: theme-INDEPENDENT — the document is paper -------- */
+
+.doc-preview {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+  padding: 14px 16px;
+  min-height: 90px;
+  font-size: 11px;
+  line-height: 1.7;
+  color: #334155;
+  white-space: pre-wrap;
+  word-break: break-word;
+  box-shadow: 0 1px 2px rgba(2, 6, 23, 0.05);
+}
+
+.doc-preview .chip-missing {
+  background: #fef3c7;
+  border-color: #fcd34d;
+  color: #92400e;
+}
+
+.doc-preview table,
+.doc-print table {
+  border-collapse: collapse;
+  margin: 6px 0;
+  white-space: normal;
+}
+
+.doc-preview th,
+.doc-preview td,
+.doc-print th,
+.doc-print td {
+  border: 1px solid #cbd5e1;
+  padding: 3px 10px;
+  font-size: 10px;
+  color: #334155;
+  text-align: left;
+}
+
+.doc-preview th,
+.doc-print th {
+  font-weight: 600;
+  background: #f1f5f9;
+}
+
+.doc-preview td.num,
+.doc-print td.num {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.doc-preview tr.doc-footer td,
+.doc-print tr.doc-footer td {
+  font-weight: 600;
+  border-top: 2px solid #64748b;
+}
+
+.doc-preview img,
+.doc-print img {
+  max-width: 100%;
+  vertical-align: middle;
+}
+
+/* ---- full-page editor: in-place image islands + manual page breaks ------ */
+
+.tpl-image-wrap {
+  display: block;
+  position: relative;
+  margin: 8px 0;
+  line-height: 0;
+}
+
+.tpl-image-wrap[data-align='center'] {
+  text-align: center;
+}
+
+.tpl-image-wrap[data-align='right'] {
+  text-align: right;
+}
+
+.tpl-image-wrap img {
+  display: inline-block;
+  max-width: 100%;
+}
+
+.tpl-image-wrap.selected img {
+  outline: 2px solid #6366f1;
+  outline-offset: 2px;
+}
+
+.tpl-image-handle {
+  position: absolute;
+  right: 4px;
+  bottom: 4px;
+  width: 11px;
+  height: 11px;
+  background: #6366f1;
+  border: 2px solid #ffffff;
+  border-radius: 2px;
+  cursor: nwse-resize;
+  display: none;
+}
+
+.tpl-image-wrap.selected .tpl-image-handle {
+  display: block;
+}
+
+.page-break {
+  position: relative;
+  border-top: 2px dashed #cbd5e1;
+  margin: 20px 0;
+  height: 0;
+}
+
+.page-break::after {
+  content: 'Page break';
+  position: absolute;
+  top: -8px;
+  left: 8px;
+  background: #ffffff;
+  padding: 0 6px;
+  font-family: monospace;
+  font-size: 9px;
+  color: #94a3b8;
+}
+
+/* ---- toasts -------------------------------------------------------------- */
+
+.toast {
+  animation: toast-in 0.18s ease-out;
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-glass);
+  color: var(--text-secondary);
+  box-shadow: var(--shadow-glass);
+}
+
+.toast-error {
+  border-color: var(--danger-border);
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* ---- react flow overrides ------------------------------------------------ */
+
+.react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--handle-ring);
+  box-shadow: 0 1px 3px rgba(2, 6, 23, 0.25);
+}
+
+.react-flow__edge-path,
+.react-flow__connection-path {
+  stroke: var(--edge);
+  stroke-width: 1.5;
+  stroke-linecap: round;
+}
+
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--accent);
+}
+
+.edge-pulse .react-flow__edge-path {
+  stroke: var(--accent) !important;
+  stroke-dasharray: 5 7;
+  animation: flux-dash 0.7s linear infinite;
+}
+
+@keyframes flux-dash {
+  to {
+    stroke-dashoffset: -24;
+  }
+}
+
+.react-flow__minimap {
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--surface-glass);
+  box-shadow: var(--shadow-glass);
+}
+
+.react-flow__minimap-mask {
+  fill: var(--accent-soft);
+}
+
+.react-flow__minimap-node {
+  fill: var(--border);
+}
+
+.react-flow__controls {
+  border-radius: 10px;
+  overflow: hidden;
+  box-shadow: var(--shadow-glass);
+}
+
+.react-flow__controls-button {
+  background: var(--surface-raised);
+  backdrop-filter: blur(8px);
+  border-bottom: 1px solid var(--border);
+}
+
+.react-flow__controls-button svg {
+  fill: var(--text-secondary);
+}
+
+.react-flow__attribution {
+  background: transparent;
+  color: var(--text-faint);
+}
+
+/* ---- canvas tool cursors (ToolDock: select vs hand/pan) ------------------ */
+
+.react-flow.tool-select .react-flow__pane {
+  cursor: default;
+}
+
+.react-flow.tool-hand .react-flow__pane {
+  cursor: grab;
+}
+
+.react-flow.tool-hand .react-flow__pane:active {
+  cursor: grabbing;
+}
+
+/* ---- resize handles: corners only, small + subtle (no edge-midpoint dots) */
+
+.react-flow__resize-control.handle {
+  width: 6px;
+  height: 6px;
+  border: 1.5px solid var(--surface);
+  border-radius: 2px;
+  background-color: var(--accent);
+}
+
+.react-flow__resize-control.handle.top:not(.left):not(.right),
+.react-flow__resize-control.handle.bottom:not(.left):not(.right),
+.react-flow__resize-control.handle.left:not(.top):not(.bottom),
+.react-flow__resize-control.handle.right:not(.top):not(.bottom) {
+  display: none;
+}

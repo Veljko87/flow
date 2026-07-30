@@ -1,0 +1,56 @@
+FLOW DOCS — CODEX TASK A
+
+Read `AGENTS.md` and `PHASE_2A_PAGE_EDITOR_REDESIGN.md` completely.
+
+Create and switch to:
+
+`feature/page-editor-redesign`
+
+Do not modify or merge the completed Phase 1 branch.
+
+The Phase 2A specification overrides the previous node-canvas UI and old Phase 2 interface directions. Preserve the tested Phase 1 engine, resolver, formula safety, and reusable Zustand logic, but remove React Flow from the rendered application.
+
+First inspect the repository and provide a concise architecture and migration plan.
+
+Implement Task A only:
+
+1. Branch safety and architecture note
+2. Typed project/phase/document/topic/nominal-data state schema
+3. Phase 1 local-state migration and legacy preservation
+4. Three-column document-first workspace shell
+5. Project, phase, and document navigation
+6. Horizontal phase/document navigation
+7. Exact right tabs:
+   - TOPIC
+   - TOPICS
+   - NOMINAL DATA
+8. TOPICS compact view for the active document
+9. TOPICS expanded hierarchy showing phases, documents, and nested Topics
+10. No visible React Flow canvas
+11. New Editorial Utility Workspace styling based on the supplied reference images
+
+Do not implement the rich-text editor, AI calls, Agent execution, Rule generation, or table editor in this task unless a minimal shell is required for the architecture.
+
+Use the reference images as authoritative for spatial composition, proportions, density, and interaction hierarchy. Do not reproduce temporary Figma borders, overlapping labels, cropped text, lorem ipsum, or inconsistent alignment.
+
+Run:
+
+- npm run test
+- npm run typecheck
+- npm run lint
+- npm run build
+
+Fix failures caused by the changes.
+
+Stop after Task A. Report:
+
+- branch name
+- current commit
+- files changed
+- architecture decisions
+- migrations
+- tests added
+- verification results
+- completed acceptance criteria
+- incomplete criteria
+- exact local URL
