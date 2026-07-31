@@ -1,8 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
+import type { Editor } from '@tiptap/core';
 import { ProjectNav } from './components/ProjectNav';
 import { ResizablePanel } from './components/ResizablePanel';
 import { RightPanel } from './components/RightPanel';
+import { DocumentEditor } from './editor/DocumentEditor';
+import { EditorToolbar } from './editor/EditorToolbar';
+import { printDocument } from './editor/printDocument';
 import { startWorkspacePersistence, useWorkspaceStore } from './useWorkspaceStore';
 import type { FlowDocument } from './schema';
 
@@ -181,62 +185,39 @@ function CenterWorkspace() {
   const project = useWorkspaceStore((s) => s.projects[s.activeProjectId]);
   const documents = useWorkspaceStore((s) => s.documents);
   const doc: FlowDocument | undefined = project ? documents[project.activeDocumentId] : undefined;
+  const [editor, setEditor] = useState<Editor | null>(null);
+
+  const onEditorReady = useCallback((next: Editor | null) => setEditor(next), []);
+  const onPrintPreview = useCallback(() => {
+    if (editor && doc) printDocument(editor, doc.settings, doc.name);
+  }, [editor, doc]);
+
+  // Ctrl/Cmd+P prints the document, not the application chrome.
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        onPrintPreview();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [onPrintPreview]);
+
+  if (!doc) {
+    return (
+      <div className="flex min-w-0 flex-1 items-center justify-center bg-workspace">
+        <p className="text-[11px] text-ink-3">No document.</p>
+      </div>
+    );
+  }
 
   return (
     <div className="flex min-w-0 flex-1 flex-col bg-workspace">
-      {/* Toolbar region — the real two-row toolbar is Task B. */}
-      <div className="flex shrink-0 items-center gap-2 border-b border-(--border-subtle) px-4 py-2">
-        <span className="label">Document</span>
-        <span className="truncate text-[12px] text-ink">{doc?.name ?? '—'}</span>
-        <span className="label ml-auto">Two-row toolbar — Task B</span>
+      <EditorToolbar editor={editor} document={doc} onPrintPreview={onPrintPreview} />
+      <div className="thin-scroll min-h-0 flex-1 overflow-y-auto">
+        <DocumentEditor document={doc} onEditorReady={onEditorReady} />
       </div>
-
-      <div className="thin-scroll flex min-h-0 flex-1 justify-center overflow-y-auto p-8">
-        {doc ? <PagePlaceholder doc={doc} /> : <p className="text-[11px] text-ink-3">No document.</p>}
-      </div>
-    </div>
-  );
-}
-
-/**
- * A real A4 page box at the spec's dimensions (§8: ~794 × 1123 px at 100%),
- * so the shell's proportions are honest. The editable surface itself — TipTap,
- * pagination, tables, rules — is Task B.
- */
-function PagePlaceholder({ doc }: { doc: FlowDocument }) {
-  const { margins, orientation } = doc.settings;
-  const portrait = orientation === 'portrait';
-  const width = portrait ? 794 : 1123;
-  const minHeight = portrait ? 1123 : 794;
-  const mmToPx = (mm: number) => (mm / 25.4) * 96;
-
-  return (
-    <div
-      className="page shrink-0"
-      style={{
-        width,
-        minHeight,
-        paddingTop: mmToPx(margins.top),
-        paddingRight: mmToPx(margins.right),
-        paddingBottom: mmToPx(margins.bottom),
-        paddingLeft: mmToPx(margins.left),
-      }}
-    >
-      {typeof doc.legacyTemplate === 'string' && doc.legacyTemplate.trim() !== '' ? (
-        <div className="flex flex-col gap-3">
-          <p className="text-[11px] text-[#8a8a8a]">
-            Content migrated from the previous canvas is preserved and will be
-            loaded into the editor in Task B.
-          </p>
-          <pre className="max-h-[600px] overflow-auto rounded border border-[#d8d8d8] bg-[#f7f7f7] p-2 font-mono text-[10px] whitespace-pre-wrap text-[#4f4f4f]">
-            {doc.legacyTemplate}
-          </pre>
-        </div>
-      ) : (
-        <p className="text-[11px] text-[#8a8a8a]">
-          The paginated rich-text editor is implemented in Task B.
-        </p>
-      )}
     </div>
   );
 }

@@ -260,6 +260,225 @@ button:focus-visible,
   font-family: var(--font-document);
 }
 
+/* ---- document editor ---------------------------------------------------- */
+
+/*
+  The editable page. `.page` already makes it white paper in any theme; these
+  rules give it document typography rather than UI typography (§26: UI is
+  Inter, the document is Arial).
+*/
+.flow-page {
+  font-family: var(--font-document);
+  font-size: 11pt;
+  line-height: 1.5;
+  color: #111111;
+}
+
+.flow-prose {
+  min-height: 100%;
+}
+
+.flow-prose > * + * {
+  margin-top: 0;
+}
+
+.flow-prose p {
+  margin: 0 0 8pt;
+}
+
+.flow-prose h1 { font-size: 1.7em; font-weight: 600; margin: 0 0 10pt; }
+.flow-prose h2 { font-size: 1.45em; font-weight: 600; margin: 0 0 9pt; }
+.flow-prose h3 { font-size: 1.2em; font-weight: 600; margin: 0 0 8pt; }
+.flow-prose h4 { font-size: 1.05em; font-weight: 600; margin: 0 0 8pt; }
+
+.flow-prose ul,
+.flow-prose ol {
+  margin: 0 0 8pt;
+  padding-left: 22pt;
+}
+
+.flow-prose ul { list-style: disc; }
+.flow-prose ol { list-style: decimal; }
+
+.flow-prose ul[data-type='taskList'] {
+  list-style: none;
+  padding-left: 8pt;
+}
+
+.flow-prose ul[data-type='taskList'] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 6pt;
+}
+
+.flow-prose ul[data-type='taskList'] li > label {
+  margin-top: 2px;
+}
+
+.flow-prose a {
+  color: #1d4ed8;
+  text-decoration: underline;
+}
+
+.flow-prose img {
+  max-width: 100%;
+  height: auto;
+}
+
+.flow-prose blockquote {
+  border-left: 3px solid #d8d8d8;
+  margin: 0 0 8pt;
+  padding-left: 10pt;
+  color: #4f4f4f;
+}
+
+/* Placeholder shown only on an empty document. */
+.flow-prose p.is-editor-empty:first-child::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: #b5b5b5;
+}
+
+/* ---- document tables ---------------------------------------------------- */
+
+.flow-prose table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+  margin: 8pt 0;
+  overflow: hidden;
+}
+
+.flow-prose th,
+.flow-prose td {
+  border: 1px solid #999999;
+  padding: 4pt 6pt;
+  vertical-align: top;
+  position: relative;
+  min-width: 2em;
+}
+
+.flow-prose th {
+  background: #f1f1f1;
+  font-weight: 600;
+  text-align: left;
+}
+
+.flow-prose .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--selection-background);
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+/* Column resize grip (Table extension, resizable: true). */
+.flow-prose .column-resize-handle {
+  position: absolute;
+  right: -2px;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.flow-prose.resize-cursor {
+  cursor: col-resize;
+}
+
+/* ---- horizontal rule + page break --------------------------------------- */
+
+.flow-hr {
+  color: #111111;
+}
+
+/*
+  A page break is a real node. On screen it reads as a labelled boundary; in
+  print it becomes an actual page break (see printDocument.ts).
+*/
+.flow-prose .page-break {
+  position: relative;
+  height: 0;
+  margin: 14pt 0;
+  border-top: 1px dashed var(--border-strong);
+}
+
+.flow-prose .page-break::after {
+  content: 'Page break';
+  position: absolute;
+  top: -7px;
+  right: 0;
+  background: var(--page-background);
+  padding: 0 6px;
+  font-family: var(--font-sans);
+  font-size: 9px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.flow-prose .ProseMirror-selectednode {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* ---- inline Nominal Data token (Task C makes these live) ---------------- */
+
+.flow-token {
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  border-radius: 3px;
+  padding: 0 3px;
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  white-space: nowrap;
+}
+
+/* ---- non-printing characters ------------------------------------------- */
+
+/*
+  Decorations only — never part of the document (§11). Colour is deliberately
+  faint so they guide without competing with real content.
+*/
+.npc {
+  color: #2f7df6;
+  opacity: 0.42;
+  font-family: var(--font-sans);
+  user-select: none;
+  pointer-events: none;
+}
+
+.npc-space,
+.npc-tab {
+  display: inline-block;
+  width: 0;
+  overflow: visible;
+  transform: translateX(-0.32em);
+}
+
+.npc-para {
+  margin-left: 1px;
+}
+
+.npc-page-break {
+  outline: 1px dashed var(--accent);
+  outline-offset: 2px;
+}
+
+/* Belt and braces: even if a print path ever renders the live DOM, the
+   guides must not appear on paper (§11). */
+@media print {
+  .npc,
+  .npc-page-break {
+    display: none !important;
+    outline: none !important;
+  }
+}
+
 /* ---- scrollbars --------------------------------------------------------- */
 
 .thin-scroll {

@@ -7,6 +7,7 @@ import {
   workspaceStateSchema,
 } from './schema';
 import type {
+  DocumentSettings,
   FlowDocument,
   Phase,
   RightTab,
@@ -54,6 +55,8 @@ type WorkspaceActions = {
   moveDocumentToPhase: (documentId: string, phaseId: string) => void;
   deleteDocument: (documentId: string) => void;
   updateDocumentContent: (documentId: string, editorContent: unknown) => void;
+  /** Page size, orientation, margins, zoom, and view preferences (spec §Task B.2). */
+  updateDocumentSettings: (documentId: string, patch: Partial<DocumentSettings>) => void;
 
   /* topics (structure only in Task A; chat arrives in Task D) */
   addTopic: (documentId: string, name?: string) => string;
@@ -477,6 +480,19 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       const doc = s.documents[documentId];
       if (!doc) return s;
       return { documents: { ...s.documents, [documentId]: touch({ ...doc, editorContent }) } };
+    });
+  },
+
+  updateDocumentSettings(documentId, patch) {
+    set((s) => {
+      const doc = s.documents[documentId];
+      if (!doc) return s;
+      const settings = {
+        ...doc.settings,
+        ...patch,
+        margins: patch.margins ? { ...doc.settings.margins, ...patch.margins } : doc.settings.margins,
+      };
+      return { documents: { ...s.documents, [documentId]: touch({ ...doc, settings }) } };
     });
   },
 

@@ -70,7 +70,9 @@
       "Bash(sed -n '/export type GroupNodeData/,/^};/p' src/nodes/types.ts)",
       "Bash(grep -v '^\\\\s*/\\\\*')",
       "Bash(git add *)",
-      "Bash(git -c user.name=Veljko -c user.email=veljkocciric@gmail.com commit -q -m ' *)"
+      "Bash(git -c user.name=Veljko -c user.email=veljkocciric@gmail.com commit -q -m ' *)",
+      "Bash(npm view *)",
+      "Bash(powershell.exe -NoProfile -Command 'Get-CimInstance Win32_Process -Filter '\\\\''ProcessId=26840'\\\\'' | Select-Object ProcessId,@{n='\\\\''Cmd'\\\\'';e={$_.CommandLine}} | Format-List')"
     ]
   }
 }

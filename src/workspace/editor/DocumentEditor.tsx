@@ -1,0 +1,193 @@
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { EditorContent, useEditor } from '@tiptap/react';
+import type { Editor, JSONContent } from '@tiptap/core';
+import { buildExtensions, EMPTY_DOC } from './extensions';
+import { NonPrintingChars } from './nonPrintingChars';
+import { useWorkspaceStore } from '../useWorkspaceStore';
+import type { DocumentSettings, FlowDocument } from '../schema';
+
+/** A4 and friends at 96dpi, portrait, in CSS px (§8: A4 ≈ 794 × 1123). */
+const PAGE_SIZES_MM: Record<DocumentSettings['pageSize'], { w: number; h: number }> = {
+  A4: { w: 210, h: 297 },
+  A3: { w: 297, h: 420 },
+  Letter: { w: 215.9, h: 279.4 },
+  Legal: { w: 215.9, h: 355.6 },
+};
+
+export const mmToPx = (mm: number): number => (mm / 25.4) * 96;
+
+export function pageDimensions(settings: DocumentSettings): { width: number; height: number } {
+  const size = PAGE_SIZES_MM[settings.pageSize] ?? PAGE_SIZES_MM.A4;
+  const portrait = settings.orientation === 'portrait';
+  return {
+    width: mmToPx(portrait ? size.w : size.h),
+    height: mmToPx(portrait ? size.h : size.w),
+  };
+}
+
+/**
+ * Is this content effectively empty? Used to decide whether a document that
+ * has never been opened should import its migrated Phase 1 template.
+ */
+function isEmptyContent(content: unknown): boolean {
+  if (content === null || content === undefined) return true;
+  if (typeof content !== 'object') return true;
+  const doc = content as JSONContent;
+  if (!Array.isArray(doc.content) || doc.content.length === 0) return true;
+  return doc.content.every(
+    (node) => node.type === 'paragraph' && (!node.content || node.content.length === 0),
+  );
+}
+
+type DocumentEditorProps = {
+  document: FlowDocument;
+  onEditorReady: (editor: Editor | null) => void;
+};
+
+/**
+ * The centre document surface.
+ *
+ * Content lives in the workspace store as structured JSON, one blob per
+ * document. Switching documents remounts the editor (keyed by document id),
+ * which is what makes "save the current document, restore the selected one"
+ * correct by construction rather than by careful sequencing.
+ */
+export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorProps) {
+  const updateDocumentContent = useWorkspaceStore((s) => s.updateDocumentContent);
+
+  /** Latest doc id in a ref so the debounced save never writes to a stale document. */
+  const docIdRef = useRef(doc.id);
+  docIdRef.current = doc.id;
+
+  const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /**
+   * Last JSON produced by the editor, captured eagerly on every update.
+   *
+   * Teardown must never call `editor.getJSON()`: switching documents makes
+   * `useEditor` destroy the old instance, and reading state off a destroyed
+   * TipTap editor throws — which previously blanked the whole centre pane.
+   * Holding the value here means the flush-on-unmount path touches no editor
+   * at all.
+   */
+  const pendingJson = useRef<JSONContent | null>(null);
+
+  const initialContent = useMemo<JSONContent>(() => {
+    if (!isEmptyContent(doc.editorContent)) return doc.editorContent as JSONContent;
+    // Otherwise start from a valid empty document. A migrated Phase 1 template,
+    // if any, is parsed in and persisted by the effect below — starting from a
+    // structurally valid doc avoids handing ProseMirror an empty content array.
+    return EMPTY_DOC as unknown as JSONContent;
+  }, [doc.editorContent]);
+
+  /** Persist the last captured JSON immediately, without touching the editor. */
+  const flushPending = useCallback(() => {
+    if (saveTimer.current !== null) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    if (pendingJson.current !== null) {
+      updateDocumentContent(docIdRef.current, pendingJson.current);
+      pendingJson.current = null;
+    }
+  }, [updateDocumentContent]);
+
+  const editor = useEditor(
+    {
+      extensions: [
+        ...buildExtensions(),
+        NonPrintingChars.configure({ visible: doc.settings.showNonPrintingCharacters }),
+      ],
+      content: initialContent,
+      editorProps: {
+        attributes: {
+          class: 'flow-prose focus:outline-none',
+          'aria-label': `Document: ${doc.name}`,
+        },
+      },
+      onUpdate: ({ editor: e }) => {
+        // Capture eagerly so the value survives the editor being destroyed.
+        pendingJson.current = e.getJSON();
+        const documentId = docIdRef.current;
+        if (saveTimer.current !== null) clearTimeout(saveTimer.current);
+        saveTimer.current = setTimeout(() => {
+          saveTimer.current = null;
+          if (pendingJson.current !== null) {
+            updateDocumentContent(documentId, pendingJson.current);
+            pendingJson.current = null;
+          }
+        }, 400);
+      },
+      // Switching documents blurs first, so this is the main "save now" hook.
+      onBlur: () => flushPending(),
+    },
+    // Remount per document — see component doc comment.
+    [doc.id],
+  );
+
+  // Import a migrated Phase 1 template on first open, then persist it as JSON
+  // so the raw HTML is only ever parsed once.
+  useEffect(() => {
+    // `isDestroyed` matters here: switching documents tears down the previous
+    // editor, and effects can still fire holding that stale reference. Reading
+    // `.commands` off a destroyed editor throws and blanks the whole pane.
+    if (!editor || editor.isDestroyed) return;
+    if (!isEmptyContent(doc.editorContent)) return;
+    const legacy = doc.legacyTemplate;
+    if (typeof legacy !== 'string' || legacy.trim() === '') return;
+    editor.commands.setContent(legacy, { emitUpdate: false });
+    updateDocumentContent(doc.id, editor.getJSON());
+  }, [editor, doc.id, doc.editorContent, doc.legacyTemplate, updateDocumentContent]);
+
+  // Keep the decoration plugin in step with the persisted view preference.
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    editor.commands.setNonPrintingChars(doc.settings.showNonPrintingCharacters);
+  }, [editor, doc.settings.showNonPrintingCharacters]);
+
+  useEffect(() => {
+    onEditorReady(editor);
+    return () => onEditorReady(null);
+  }, [editor, onEditorReady]);
+
+  // Never lose the tail of a typing burst when the document switches or the
+  // component unmounts mid-debounce. Deliberately depends only on `flushPending`
+  // — it reads the captured ref, never the (possibly destroyed) editor.
+  useEffect(() => flushPending, [flushPending]);
+
+  const { width, height } = pageDimensions(doc.settings);
+  const { margins, zoom } = doc.settings;
+
+  return (
+    <div
+      className="flow-page-scroll flex justify-center"
+      style={{ padding: '32px 0' }}
+      data-testid="document-surface"
+    >
+      <div
+        style={{
+          // Zoom scales the page without touching the stored content.
+          transform: `scale(${zoom})`,
+          transformOrigin: 'top center',
+          width,
+        }}
+      >
+        <div
+          className="page flow-page"
+          style={{
+            width,
+            // A real sheet, not a card that hugs its content. Content beyond one
+            // page simply extends the sheet — see the pagination note in the
+            // Task B report; explicit page breaks are the reliable mechanism.
+            minHeight: height,
+            paddingTop: mmToPx(margins.top),
+            paddingRight: mmToPx(margins.right),
+            paddingBottom: mmToPx(margins.bottom),
+            paddingLeft: mmToPx(margins.left),
+          }}
+        >
+          <EditorContent editor={editor} />
+        </div>
+      </div>
+    </div>
+  );
+}
