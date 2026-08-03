@@ -22,25 +22,20 @@ const PAGE_SIZE_CSS: Record<DocumentSettings['pageSize'], string> = {
   Legal: 'legal',
 };
 
-export function printDocument(editor: Editor, settings: DocumentSettings, title: string): void {
-  const html = editor.getHTML();
+/**
+ * Build the complete standalone print document.
+ *
+ * Extracted from `printDocument` so the output can be asserted in tests —
+ * "print contains only document content" is a claim worth proving rather than
+ * assuming, and it cannot be checked by opening a real print dialog.
+ */
+export function buildPrintHtml(
+  contentHtml: string,
+  settings: DocumentSettings,
+  title: string,
+): string {
   const { margins } = settings;
-
-  const iframe = document.createElement('iframe');
-  iframe.setAttribute('aria-hidden', 'true');
-  iframe.style.position = 'fixed';
-  iframe.style.right = '0';
-  iframe.style.bottom = '0';
-  iframe.style.width = '0';
-  iframe.style.height = '0';
-  iframe.style.border = 'none';
-  document.body.appendChild(iframe);
-
-  const frameDoc = iframe.contentDocument;
-  if (!frameDoc) return;
-
-  frameDoc.open();
-  frameDoc.write(`<!doctype html>
+  return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
@@ -82,10 +77,36 @@ export function printDocument(editor: Editor, settings: DocumentSettings, title:
   /* Live Nominal Data tokens print as their resolved value, never as chrome
      (§13). Task C supplies the resolution; the chrome is stripped here. */
   .flow-token { all: unset; }
+
+  /* Decorations are view-only and never reach this document, but belt and
+     braces: they must never render on paper (§11). */
+  .npc { display: none !important; }
 </style>
 </head>
-<body>${html}</body>
-</html>`);
+<body>${contentHtml}</body>
+</html>`;
+}
+
+export function printDocument(editor: Editor, settings: DocumentSettings, title: string): void {
+  // getHTML() serialises the document MODEL. ProseMirror decorations — the
+  // non-printing characters — are view-only and are structurally absent here.
+  const html = buildPrintHtml(editor.getHTML(), settings, title);
+
+  const iframe = document.createElement('iframe');
+  iframe.setAttribute('aria-hidden', 'true');
+  iframe.style.position = 'fixed';
+  iframe.style.right = '0';
+  iframe.style.bottom = '0';
+  iframe.style.width = '0';
+  iframe.style.height = '0';
+  iframe.style.border = 'none';
+  document.body.appendChild(iframe);
+
+  const frameDoc = iframe.contentDocument;
+  if (!frameDoc) return;
+
+  frameDoc.open();
+  frameDoc.write(html);
   frameDoc.close();
 
   iframe.contentWindow?.focus();

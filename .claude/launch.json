@@ -22,6 +22,18 @@
       "runtimeExecutable": "node",
       "runtimeArgs": ["C:\\Users\\User\\Documents\\Claude Projects\\archispace.ai\\serve.js"],
       "port": 4317
+    },
+    {
+      "name": "parallax",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["C:\\Users\\User\\Documents\\Claude Projects\\Parallax\\serve.js"],
+      "port": 4319
+    },
+    {
+      "name": "altitude",
+      "runtimeExecutable": "node",
+      "runtimeArgs": ["C:\\Users\\User\\Documents\\Claude Projects\\Hicker\\serve.js"],
+      "port": 4321
     }
   ],
   "autoVerify": true
