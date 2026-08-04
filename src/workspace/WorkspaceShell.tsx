@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, LayoutDashboard, X } from 'lucide-react';
 import type { Editor } from '@tiptap/core';
+import { DataOverview } from './components/DataOverview';
 import { NominalDataSheet } from './components/NominalDataSheet';
 import { ProjectNav } from './components/ProjectNav';
 import { ResizablePanel } from './components/ResizablePanel';
@@ -8,6 +9,8 @@ import { RightPanel } from './components/RightPanel';
 import { DocumentEditor } from './editor/DocumentEditor';
 import { EditorToolbar } from './editor/EditorToolbar';
 import { printDocument } from './editor/printDocument';
+import { resolveLabel } from './data/sections';
+import type { DataViewFilter } from './data/dashboard';
 import { startWorkspacePersistence, useWorkspaceStore } from './useWorkspaceStore';
 import type { FlowDocument } from './schema';
 
@@ -37,8 +40,13 @@ export function WorkspaceShell() {
   const [viewportWidth, setViewportWidth] = useState(
     typeof window === 'undefined' ? 1440 : window.innerWidth,
   );
+  const [dataOverviewOpen, setDataOverviewOpen] = useState(false);
+  // Ephemeral navigation state (brief §3 AC 5) — never persisted; a page
+  // reload should not leave the DATA sheet narrowed to a stale filter.
+  const [dataViewFilter, setDataViewFilter] = useState<DataViewFilter | null>(null);
 
   const stepDocument = useWorkspaceStore((s) => s.stepDocument);
+  const setActivePhase = useWorkspaceStore((s) => s.setActivePhase);
 
   useEffect(() => startWorkspacePersistence(), []);
 
@@ -95,6 +103,7 @@ export function WorkspaceShell() {
   return (
     <div className="flex h-screen w-screen flex-col overflow-hidden bg-app text-ink">
       <LegacyNotice />
+      <TopBar onOpenDataOverview={() => setDataOverviewOpen(true)} />
       <div className="flex min-h-0 flex-1">
         <ResizablePanel
           side="left"
@@ -104,7 +113,10 @@ export function WorkspaceShell() {
           onWidthChange={setLeftWidth}
           label="Project data panel"
         >
-          <LeftPanel />
+          <LeftPanel
+            filter={dataViewFilter}
+            onClearFilter={() => setDataViewFilter(null)}
+          />
         </ResizablePanel>
 
         <CenterWorkspace />
@@ -125,6 +137,35 @@ export function WorkspaceShell() {
           </div>
         </ResizablePanel>
       </div>
+
+      {dataOverviewOpen && (
+        <DataOverview
+          onClose={() => setDataOverviewOpen(false)}
+          onNavigate={(filter, phaseId) => {
+            setDataViewFilter(filter);
+            if (phaseId !== undefined) setActivePhase(phaseId);
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Top bar                                                             */
+/* ------------------------------------------------------------------ */
+
+/** Slim global strip (brief §3: "a button in the Workspace top bar"). */
+function TopBar({ onOpenDataOverview }: { onOpenDataOverview: () => void }) {
+  return (
+    <div className="flex shrink-0 items-center justify-end border-b border-(--border-subtle) bg-(--panel-background) px-3 py-1">
+      <button
+        className="flex items-center gap-1.5 rounded px-2 py-1 text-[11px] text-ink-2 hover:bg-(--hover-background) hover:text-ink"
+        onClick={onOpenDataOverview}
+      >
+        <LayoutDashboard size={12} />
+        {resolveLabel('action.dataOverview')}
+      </button>
     </div>
   );
 }
@@ -133,13 +174,19 @@ export function WorkspaceShell() {
 /* Left panel                                                          */
 /* ------------------------------------------------------------------ */
 
-function LeftPanel() {
+function LeftPanel({
+  filter,
+  onClearFilter,
+}: {
+  filter: DataViewFilter | null;
+  onClearFilter: () => void;
+}) {
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <ProjectNav />
 
       <div className="panel mx-3 mb-3 flex min-h-0 flex-1 flex-col overflow-hidden">
-        <NominalDataSheet />
+        <NominalDataSheet filter={filter} onClearFilter={onClearFilter} />
       </div>
     </div>
   );

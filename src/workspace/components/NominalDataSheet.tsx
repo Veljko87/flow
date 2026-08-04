@@ -1,9 +1,11 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, Search, Trash2 } from 'lucide-react';
+import { ChevronDown, ChevronUp, Plus, Search, Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import { FALLBACK_SECTION_KEY, fieldLabel, getSections, sectionLabel } from '../data/sections';
-import { resolveField, scopeIdFor } from '../data/resolve';
+import { indexValuesByField, resolveField, scopeIdFor } from '../data/resolve';
 import type { ScopeChain } from '../data/resolve';
+import { matchesDataViewFilter } from '../data/dashboard';
+import type { DataViewFilter } from '../data/dashboard';
 import { FIELD_VALUE_TYPES } from '../data/types';
 import type { FieldDefinition, FieldValue, FieldValueType } from '../data/types';
 import { ImageFieldCell, LinkFieldCell } from './FieldValueCell';
@@ -21,9 +23,17 @@ import { SourceButton, StatusBadge } from './SourcePopover';
  * (brief §1.1/§1.2) are still out of scope: those are structured entities,
  * not key/value fields, and building their roster UI is separate work.
  */
-export function NominalDataSheet() {
+export function NominalDataSheet({
+  filter = null,
+  onClearFilter,
+}: {
+  /** Set when arriving from a Data Overview count/row (AC 5). */
+  filter?: DataViewFilter | null;
+  onClearFilter?: () => void;
+} = {}) {
   const project = useWorkspaceStore((s) => s.projects[s.activeProjectId]);
   const definitionsMap = useWorkspaceStore((s) => s.fieldDefinitions);
+  const fieldValues = useWorkspaceStore((s) => s.fieldValues);
   const [query, setQuery] = useState('');
 
   const definitions = useMemo(
@@ -33,6 +43,7 @@ export function NominalDataSheet() {
       ),
     [definitionsMap],
   );
+  const byField = useMemo(() => indexValuesByField(fieldValues), [fieldValues]);
 
   if (!project) return null;
 
@@ -52,8 +63,14 @@ export function NominalDataSheet() {
     : [...sections.map((s) => s.key), FALLBACK_SECTION_KEY];
 
   const q = query.trim().toLowerCase();
-  const matches = (d: FieldDefinition) =>
-    q === '' || d.key.toLowerCase().includes(q) || fieldLabel(d).toLowerCase().includes(q);
+  const matches = (d: FieldDefinition) => {
+    if (q !== '' && !(d.key.toLowerCase().includes(q) || fieldLabel(d).toLowerCase().includes(q))) return false;
+    if (filter !== null) {
+      const effective = resolveField(d, byField.get(d.id) ?? [], chain);
+      if (!matchesDataViewFilter(filter, d, effective)) return false;
+    }
+    return true;
+  };
 
   return (
     <div className="flex h-full flex-col overflow-hidden">
@@ -72,6 +89,15 @@ export function NominalDataSheet() {
         </div>
       </div>
 
+      {filter !== null && (
+        <div className="flex shrink-0 items-center gap-1.5 bg-(--accent-soft) px-2.5 py-1 text-[10px] text-ink-2">
+          <span className="min-w-0 flex-1 truncate">Filtered: {filter.label}</span>
+          <button className="icon-btn !p-0.5 shrink-0" title="Clear filter" onClick={onClearFilter}>
+            <X size={10} />
+          </button>
+        </div>
+      )}
+
       <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
         {sectionKeys.map((sectionKey) => {
           const rows = definitions.filter(
@@ -80,9 +106,10 @@ export function NominalDataSheet() {
                 (sectionKey === FALLBACK_SECTION_KEY && !knownSectionKeys.has(d.sectionKey))) &&
               matches(d),
           );
-          // A section with no matches during search collapses out of the way
-          // rather than showing an empty group for every unrelated section.
-          if (rows.length === 0 && q !== '') return null;
+          // A section with no matches during search (or under an active
+          // dashboard filter) collapses out of the way rather than showing an
+          // empty group for every unrelated section.
+          if (rows.length === 0 && (q !== '' || filter !== null)) return null;
           return <SectionGroup key={sectionKey} sectionKey={sectionKey} definitions={rows} chain={chain} />;
         })}
       </div>
