@@ -183,6 +183,43 @@ describe('insertTopicMessageIntoDocument', () => {
   });
 });
 
+describe('insertTopicMessageAtPosition (drag-and-drop, §16)', () => {
+  it('drops as an editable copy at the given position, not the cursor', () => {
+    const run = vi.fn();
+    const insertContentAt = vi.fn(() => ({ run }));
+    const focus = vi.fn(() => ({ insertContentAt }));
+    const chain = vi.fn(() => ({ focus }));
+    const fakeEditor = { isDestroyed: false, chain } as unknown as Parameters<
+      ReturnType<typeof useWorkspaceStore.getState>['setActiveEditor']
+    >[0];
+
+    useWorkspaceStore.getState().setActiveEditor(fakeEditor);
+    const topicId = useWorkspaceStore.getState().addTopic(activeDocId(), 'Topic');
+    useWorkspaceStore.setState((s) => ({
+      messages: {
+        ...s.messages,
+        m1: { id: 'm1', scopeType: 'topic', scopeId: topicId, role: 'assistant', contentType: 'text', content: 'Dropped text', createdAt: '2026-01-01T00:00:00Z' },
+      },
+    }));
+
+    useWorkspaceStore.getState().insertTopicMessageAtPosition('m1', 42);
+    expect(insertContentAt).toHaveBeenCalledWith(42, [{ type: 'paragraph', content: [{ type: 'text', text: 'Dropped text' }] }]);
+    expect(run).toHaveBeenCalled();
+  });
+
+  it('does nothing without an active editor', () => {
+    useWorkspaceStore.getState().setActiveEditor(null);
+    const topicId = useWorkspaceStore.getState().addTopic(activeDocId(), 'Topic');
+    useWorkspaceStore.setState((s) => ({
+      messages: {
+        ...s.messages,
+        m1: { id: 'm1', scopeType: 'topic', scopeId: topicId, role: 'assistant', contentType: 'text', content: 'x', createdAt: '2026-01-01T00:00:00Z' },
+      },
+    }));
+    expect(() => useWorkspaceStore.getState().insertTopicMessageAtPosition('m1', 0)).not.toThrow();
+  });
+});
+
 describe('insertTopicMessageAsLinkedContent', () => {
   it('wraps the response with provenance carrying its topic, preceding prompt, model, and timestamp', async () => {
     const run = vi.fn();

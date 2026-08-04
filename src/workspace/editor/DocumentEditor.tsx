@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EditorContent, useEditor } from '@tiptap/react';
 import type { Editor, JSONContent } from '@tiptap/core';
 import { buildExtensions, EMPTY_DOC } from './extensions';
 import { NonPrintingChars } from './nonPrintingChars';
 import { useWorkspaceStore } from '../useWorkspaceStore';
+import { RESPONSE_DRAG_MIME } from '../components/TopicChatView';
 import type { DocumentSettings, FlowDocument } from '../schema';
 
 /** A4 and friends at 96dpi, portrait, in CSS px (§8: A4 ≈ 794 × 1123). */
@@ -54,6 +55,9 @@ type DocumentEditorProps = {
  */
 export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorProps) {
   const updateDocumentContent = useWorkspaceStore((s) => s.updateDocumentContent);
+  const insertTopicMessageAtPosition = useWorkspaceStore((s) => s.insertTopicMessageAtPosition);
+  /** Drag-over affordance (§13: "valid targets receive a thin blue outline"). */
+  const [responseDragOver, setResponseDragOver] = useState(false);
 
   /** Latest doc id in a ref so the debounced save never writes to a stale document. */
   const docIdRef = useRef(doc.id);
@@ -154,6 +158,33 @@ export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorP
   // — it reads the captured ref, never the (possibly destroyed) editor.
   useEffect(() => flushPending, [flushPending]);
 
+  // Dragging a Topic Chat response onto the page (§16/§13). Only a drag
+  // carrying the response payload is accepted — anything else (a native file,
+  // plain text from elsewhere) falls through to the browser's own handling,
+  // which is what "invalid targets are visibly rejected" means here: no
+  // outline, no custom drop behaviour.
+  const onResponseDragOver = useCallback((e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes(RESPONSE_DRAG_MIME)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    setResponseDragOver(true);
+  }, []);
+
+  const onResponseDragLeave = useCallback(() => setResponseDragOver(false), []);
+
+  const onResponseDrop = useCallback(
+    (e: React.DragEvent) => {
+      const messageId = e.dataTransfer.getData(RESPONSE_DRAG_MIME);
+      setResponseDragOver(false);
+      if (messageId === '' || !editor || editor.isDestroyed) return;
+      e.preventDefault();
+      const coords = editor.view.posAtCoords({ left: e.clientX, top: e.clientY });
+      const pos = coords ? coords.pos : editor.state.doc.content.size;
+      insertTopicMessageAtPosition(messageId, pos);
+    },
+    [editor, insertTopicMessageAtPosition],
+  );
+
   const { width, height } = pageDimensions(doc.settings);
   const { margins, zoom } = doc.settings;
 
@@ -172,7 +203,7 @@ export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorP
         }}
       >
         <div
-          className="page flow-page"
+          className={`page flow-page ${responseDragOver ? 'ring-2 ring-(--accent-border)' : ''}`}
           style={{
             width,
             // A real sheet, not a card that hugs its content. Content beyond one
@@ -184,6 +215,9 @@ export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorP
             paddingBottom: mmToPx(margins.bottom),
             paddingLeft: mmToPx(margins.left),
           }}
+          onDragOver={onResponseDragOver}
+          onDragLeave={onResponseDragLeave}
+          onDrop={onResponseDrop}
         >
           <EditorContent editor={editor} />
         </div>

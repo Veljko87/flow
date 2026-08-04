@@ -21,6 +21,9 @@ const MODELS = [
   { value: 'claude-opus-4-8', label: 'Opus 4.8' },
 ];
 
+/** Custom drag payload MIME type — DocumentEditor.tsx's drop handler reads this same constant. */
+export const RESPONSE_DRAG_MIME = 'application/x-fluxdoc-response';
+
 function modelLabel(provenance: unknown): string {
   if (typeof provenance === 'object' && provenance !== null && 'model' in provenance) {
     const model = (provenance as { model: unknown }).model;
@@ -188,7 +191,18 @@ function MessageBlock({
   };
 
   return (
-    <div className="group flex flex-col gap-1">
+    <div
+      className="group flex flex-col gap-1"
+      // Dragging into the document (§16) — disabled while streaming, since
+      // there is no final content yet to hand over.
+      draggable={hasInsertableContent && !isBusy}
+      onDragStart={(e) => {
+        if (!hasInsertableContent) return;
+        e.dataTransfer.setData(RESPONSE_DRAG_MIME, message.id);
+        e.dataTransfer.setData('text/plain', isTable && tableRows ? tableRows.map((row) => row.join('\t')).join('\n') : liveText);
+        e.dataTransfer.effectAllowed = 'copy';
+      }}
+    >
       <div className="flex items-center gap-1.5">
         <span className="label">{modelLabel(message.provenance)}</span>
         {isBusy && <span className="font-mono text-[9px] text-accent">generating…</span>}

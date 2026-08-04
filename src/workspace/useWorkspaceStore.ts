@@ -163,6 +163,8 @@ type WorkspaceActions = {
   insertTopicMessageAsLinkedContent: (messageId: string) => void;
   /** "Edit before insertion" (§16) for a table response — replaces its rows wholesale. */
   setTableMessageRows: (messageId: string, rows: string[][]) => void;
+  /** Drag-and-drop into the document (§16 "drag into active document") — drops at the cursor position under the pointer, as an editable copy. */
+  insertTopicMessageAtPosition: (messageId: string, pos: number) => void;
 };
 
 /** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
@@ -1193,6 +1195,20 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     // "Insert as editable copy" (§16) — real content (paragraphs or a real
     // table), no provenance wrapper.
     editor.chain().focus().insertContent(content).run();
+  },
+
+  insertTopicMessageAtPosition(messageId, pos) {
+    const state = get();
+    const message = state.messages[messageId];
+    const editor = state.activeEditor;
+    if (!message || !editor || editor.isDestroyed) return;
+    const content = messageToEditorContent(message);
+    if (content === null) return;
+    // Drag-and-drop (§16 "drag into active document") drops as an editable
+    // copy at the pointer's position, not the cursor's — the whole point of
+    // dragging is choosing where it lands. Linked insertion stays a
+    // deliberate button choice rather than something a drop implies.
+    editor.chain().focus().insertContentAt(pos, content).run();
   },
 
   insertTopicMessageAsLinkedContent(messageId) {
