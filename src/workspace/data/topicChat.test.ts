@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildTopicChatSystemPrompt, buildTopicChatTurns } from './topicChat';
+import { buildTopicChatSystemPrompt, buildTopicChatTurns, parseTableResponse } from './topicChat';
 import type { ChatMessage, Topic } from '../schema';
 
 function topic(over: Partial<Topic> = {}): Topic {
@@ -48,6 +48,45 @@ describe('buildTopicChatSystemPrompt', () => {
     });
     expect(prompt).not.toContain('Project instructions:');
     expect(prompt).not.toContain('Topic instructions');
+  });
+
+  it('adds the table instruction only when asked for table output', () => {
+    const asText = buildTopicChatSystemPrompt(topic(), { aiInstructions: '', aiInstructionsEnabled: false }, 'text');
+    const asTable = buildTopicChatSystemPrompt(topic(), { aiInstructions: '', aiInstructionsEnabled: false }, 'table');
+    expect(asText).not.toContain('```json');
+    expect(asTable).toContain('```json');
+  });
+});
+
+describe('parseTableResponse', () => {
+  it('parses a fenced ```json block into rows', () => {
+    const text = 'Here you go:\n```json\n[["Материјал", "Количина"], ["Бетон", "12"]]\n```\n';
+    expect(parseTableResponse(text)).toEqual({
+      rows: [
+        ['Материјал', 'Количина'],
+        ['Бетон', '12'],
+      ],
+    });
+  });
+
+  it('falls back to a bare fenced block with no language tag', () => {
+    const text = '```\n[["a", "b"]]\n```';
+    expect(parseTableResponse(text)).toEqual({ rows: [['a', 'b']] });
+  });
+
+  it('accepts raw JSON with no fence at all', () => {
+    expect(parseTableResponse('[["x"]]')).toEqual({ rows: [['x']] });
+  });
+
+  it('coerces non-string cells (numbers, booleans) to strings rather than rejecting the row', () => {
+    expect(parseTableResponse('[["n", "b"], [1, true]]')).toEqual({ rows: [['n', 'b'], ['1', 'true']] });
+  });
+
+  it('returns null (never throws) for prose, malformed JSON, or a non-rectangular shape', () => {
+    expect(parseTableResponse('Sorry, I cannot do that.')).toBeNull();
+    expect(parseTableResponse('```json\n{not valid\n```')).toBeNull();
+    expect(parseTableResponse('[["a"], "not a row"]')).toBeNull();
+    expect(parseTableResponse('')).toBeNull();
   });
 });
 

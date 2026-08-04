@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import { Send, SquarePlus } from 'lucide-react';
+import { Send, SquarePlus, Table2 } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import type { ChatStreamStatus } from '../useWorkspaceStore';
+import type { TableMessageContent } from '../data/topicChat';
 import type { ChatMessage, Topic } from '../schema';
 
 /**
@@ -36,9 +37,11 @@ export function TopicChatView({ topic }: { topic: Topic }) {
   const cancelTopicMessage = useWorkspaceStore((s) => s.cancelTopicMessage);
   const insertTopicMessageIntoDocument = useWorkspaceStore((s) => s.insertTopicMessageIntoDocument);
   const insertTopicMessageAsLinkedContent = useWorkspaceStore((s) => s.insertTopicMessageAsLinkedContent);
+  const setTableMessageRows = useWorkspaceStore((s) => s.setTableMessageRows);
 
   const [prompt, setPrompt] = useState('');
   const [model, setModel] = useState<string>('claude-sonnet-5');
+  const [asTable, setAsTable] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
   const messages = topic.messageIds
@@ -57,7 +60,7 @@ export function TopicChatView({ topic }: { topic: Topic }) {
   const submit = () => {
     const trimmed = prompt.trim();
     if (trimmed === '' || anyStreaming) return;
-    sendTopicMessage(topic.id, trimmed, model);
+    sendTopicMessage(topic.id, trimmed, model, asTable ? 'table' : 'text');
     setPrompt('');
   };
 
@@ -80,6 +83,7 @@ export function TopicChatView({ topic }: { topic: Topic }) {
                 onCancel={() => cancelTopicMessage(message.id)}
                 onInsert={() => insertTopicMessageIntoDocument(message.id)}
                 onInsertLinked={() => insertTopicMessageAsLinkedContent(message.id)}
+                onEditTable={(rows) => setTableMessageRows(message.id, rows)}
               />
             ))}
           </div>
@@ -90,7 +94,7 @@ export function TopicChatView({ topic }: { topic: Topic }) {
         <div className="rounded-lg border border-(--border-default) bg-(--input-background) p-2">
           <textarea
             className="min-h-[64px] w-full resize-none bg-transparent text-[11.5px] text-ink outline-none placeholder:text-ink-4"
-            placeholder="Ask Topic Chat… (Ctrl/Cmd+Enter to send)"
+            placeholder={asTable ? 'Describe the table to generate…' : 'Ask Topic Chat… (Ctrl/Cmd+Enter to send)'}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
             onKeyDown={(e) => {
@@ -107,6 +111,14 @@ export function TopicChatView({ topic }: { topic: Topic }) {
               disabled
             >
               <SquarePlus size={13} />
+            </button>
+            <button
+              className="icon-btn !p-1"
+              title={asTable ? 'Generating a table — click to switch back to text' : 'Generate a structured table instead of text'}
+              aria-pressed={asTable}
+              onClick={() => setAsTable((v) => !v)}
+            >
+              <Table2 size={13} />
             </button>
             <select
               className="field !w-auto !py-1 !text-[10px]"
@@ -142,6 +154,7 @@ function MessageBlock({
   onCancel,
   onInsert,
   onInsertLinked,
+  onEditTable,
 }: {
   message: ChatMessage;
   stream: ChatStreamStatus | undefined;
@@ -149,10 +162,14 @@ function MessageBlock({
   onCancel: () => void;
   onInsert: () => void;
   onInsertLinked: () => void;
+  onEditTable: (rows: string[][]) => void;
 }) {
   const isBusy = stream?.status === 'pending' || stream?.status === 'streaming';
   const isError = stream?.status === 'error';
+  const isTable = !isBusy && !isError && message.contentType === 'table';
+  const tableRows = isTable ? (message.content as TableMessageContent).rows : null;
   const liveText = isBusy ? (stream?.text ?? '') : typeof message.content === 'string' ? message.content : '';
+  const hasInsertableContent = isTable ? (tableRows?.length ?? 0) > 0 : liveText.trim() !== '';
 
   if (message.role === 'user') {
     return (
@@ -166,7 +183,8 @@ function MessageBlock({
   }
 
   const copy = () => {
-    void navigator.clipboard.writeText(liveText);
+    const text = isTable && tableRows ? tableRows.map((row) => row.join('\t')).join('\n') : liveText;
+    void navigator.clipboard.writeText(text);
   };
 
   return (
@@ -179,6 +197,8 @@ function MessageBlock({
 
       {isError ? (
         <p className="text-[11px] text-(--danger)">{stream?.error}</p>
+      ) : isTable && tableRows ? (
+        <TableGrid rows={tableRows} onChange={onEditTable} />
       ) : (
         <p className="text-[11.5px] leading-relaxed whitespace-pre-wrap text-ink">
           {liveText === '' && isBusy ? '…' : liveText}
@@ -194,15 +214,15 @@ function MessageBlock({
           <>
             <button
               className="hover:text-accent disabled:pointer-events-none disabled:text-ink-4"
-              disabled={liveText.trim() === ''}
+              disabled={!hasInsertableContent}
               onClick={onInsert}
-              title="Plain paragraphs at the cursor — no live link back to this response"
+              title="Plain content at the cursor — no live link back to this response"
             >
               Insert as editable copy
             </button>
             <button
               className="hover:text-accent disabled:pointer-events-none disabled:text-ink-4"
-              disabled={liveText.trim() === ''}
+              disabled={!hasInsertableContent}
               onClick={onInsertLinked}
               title="Same content, wrapped with its source Topic, prompt, model, and timestamp"
             >
@@ -213,7 +233,7 @@ function MessageBlock({
             </button>
             <button
               className="hover:text-ink disabled:pointer-events-none disabled:text-ink-4"
-              disabled={liveText.trim() === ''}
+              disabled={!hasInsertableContent}
               onClick={copy}
             >
               Copy
@@ -221,6 +241,44 @@ function MessageBlock({
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Compact editable table preview (§16: "must remain a real editable table,
+ * not an image or flattened text" — and "edit before insertion"). Every
+ * keystroke commits straight to the message's stored rows so the eventual
+ * insert always reflects exactly what's on screen.
+ */
+function TableGrid({ rows, onChange }: { rows: string[][]; onChange: (rows: string[][]) => void }) {
+  const setCell = (rowIndex: number, cellIndex: number, value: string) => {
+    const next = rows.map((row) => [...row]);
+    next[rowIndex][cellIndex] = value;
+    onChange(next);
+  };
+
+  return (
+    <div className="thin-scroll overflow-x-auto rounded border border-(--border-subtle)">
+      <table className="w-full border-collapse text-[10.5px]">
+        <tbody>
+          {rows.map((row, rowIndex) => (
+            <tr key={rowIndex}>
+              {row.map((cell, cellIndex) => (
+                <td key={cellIndex} className="border border-(--border-subtle) p-0">
+                  <input
+                    className={`w-full min-w-[64px] bg-transparent px-1.5 py-1 outline-none focus:bg-(--accent-soft) ${
+                      rowIndex === 0 ? 'font-medium text-ink' : 'text-ink-2'
+                    }`}
+                    value={cell}
+                    onChange={(e) => setCell(rowIndex, cellIndex, e.target.value)}
+                  />
+                </td>
+              ))}
+            </tr>
+          ))}
+        </tbody>
+      </table>
     </div>
   );
 }

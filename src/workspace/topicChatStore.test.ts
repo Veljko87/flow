@@ -214,3 +214,117 @@ describe('insertTopicMessageAsLinkedContent', () => {
     expect(run).toHaveBeenCalled();
   });
 });
+
+describe('table-format responses (§16 "must remain a real editable table")', () => {
+  function stubTableFetch(json: string) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (_url: string, init?: RequestInit) => {
+        calls.push(JSON.parse(String(init?.body)));
+        return ndjsonResponse([`\`\`\`json\n${json}\n\`\`\``]);
+      }),
+    );
+  }
+
+  it('parses a fenced table response into contentType "table"', async () => {
+    stubTableFetch('[["Материјал","Количина"],["Бетон","12"]]');
+    const topicId = useWorkspaceStore.getState().addTopic(activeDocId(), 'Topic');
+    useWorkspaceStore.getState().sendTopicMessage(topicId, 'листа материјала', 'claude-sonnet-5', 'table');
+    await flushMicrotasks();
+
+    const assistantId = useWorkspaceStore.getState().topics[topicId].messageIds[1];
+    const message = useWorkspaceStore.getState().messages[assistantId];
+    expect(message.contentType).toBe('table');
+    expect(message.content).toEqual({
+      rows: [
+        ['Материјал', 'Количина'],
+        ['Бетон', '12'],
+      ],
+    });
+    // The table instruction reached the system prompt.
+    expect(calls[0].system).toContain('```json');
+  });
+
+  it('falls back to text when the response does not parse as a table — never fails silently', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => ndjsonResponse(['Sorry', ', I cannot do that.'])),
+    );
+    const topicId = useWorkspaceStore.getState().addTopic(activeDocId(), 'Topic');
+    useWorkspaceStore.getState().sendTopicMessage(topicId, 'листа материјала', 'claude-sonnet-5', 'table');
+    await flushMicrotasks();
+
+    const assistantId = useWorkspaceStore.getState().topics[topicId].messageIds[1];
+    const message = useWorkspaceStore.getState().messages[assistantId];
+    expect(message.contentType).toBe('text');
+    expect(message.content).toBe('Sorry, I cannot do that.');
+  });
+
+  it('regenerate replays the original table request, not a plain text one', async () => {
+    stubTableFetch('[["a","b"]]');
+    const topicId = useWorkspaceStore.getState().addTopic(activeDocId(), 'Topic');
+    useWorkspaceStore.getState().sendTopicMessage(topicId, 'листа материјала', 'claude-sonnet-5', 'table');
+    await flushMicrotasks();
+    const assistantId = useWorkspaceStore.getState().topics[topicId].messageIds[1];
+
+    useWorkspaceStore.getState().regenerateTopicMessage(assistantId);
+    await flushMicrotasks();
+
+    expect(calls).toHaveLength(2);
+    expect(calls[1].system).toContain('```json');
+    expect(useWorkspaceStore.getState().messages[assistantId].contentType).toBe('table');
+  });
+
+  it('setTableMessageRows edits the table in place ("edit before insertion")', async () => {
+    stubTableFetch('[["a","b"]]');
+    const topicId = useWorkspaceStore.getState().addTopic(activeDocId(), 'Topic');
+    useWorkspaceStore.getState().sendTopicMessage(topicId, 'x', 'claude-sonnet-5', 'table');
+    await flushMicrotasks();
+    const assistantId = useWorkspaceStore.getState().topics[topicId].messageIds[1];
+
+    useWorkspaceStore.getState().setTableMessageRows(assistantId, [['a', 'edited']]);
+    expect(useWorkspaceStore.getState().messages[assistantId].content).toEqual({ rows: [['a', 'edited']] });
+  });
+
+  it('inserts a table message as a real TipTap table node, not flattened text', async () => {
+    stubTableFetch('[["Материјал","Количина"],["Бетон","12"]]');
+    const run = vi.fn();
+    const insertContent = vi.fn(() => ({ run }));
+    const focus = vi.fn(() => ({ insertContent }));
+    const chain = vi.fn(() => ({ focus }));
+    const fakeEditor = { isDestroyed: false, chain } as unknown as Parameters<
+      ReturnType<typeof useWorkspaceStore.getState>['setActiveEditor']
+    >[0];
+    useWorkspaceStore.getState().setActiveEditor(fakeEditor);
+
+    const topicId = useWorkspaceStore.getState().addTopic(activeDocId(), 'Topic');
+    useWorkspaceStore.getState().sendTopicMessage(topicId, 'листа материјала', 'claude-sonnet-5', 'table');
+    await flushMicrotasks();
+    const assistantId = useWorkspaceStore.getState().topics[topicId].messageIds[1];
+
+    useWorkspaceStore.getState().insertTopicMessageIntoDocument(assistantId);
+
+    expect(insertContent).toHaveBeenCalledWith([
+      {
+        type: 'table',
+        content: [
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Материјал' }] }] },
+              { type: 'tableHeader', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Количина' }] }] },
+            ],
+          },
+          {
+            type: 'tableRow',
+            content: [
+              { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: 'Бетон' }] }] },
+              { type: 'tableCell', content: [{ type: 'paragraph', content: [{ type: 'text', text: '12' }] }] },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(run).toHaveBeenCalled();
+  });
+});

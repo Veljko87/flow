@@ -31,7 +31,8 @@ import {
 import type { Asset, FieldDefinition, FieldValue, FieldValueType, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
 import { streamClaude } from './data/claudeClient';
 import type { ClaudeTurn } from './data/claudeClient';
-import { buildTopicChatSystemPrompt, buildTopicChatTurns } from './data/topicChat';
+import { buildTopicChatSystemPrompt, buildTopicChatTurns, parseTableResponse } from './data/topicChat';
+import type { TableMessageContent, TopicChatOutputFormat } from './data/topicChat';
 
 type ExtractionSource = Omit<Extract<ValueSource, { kind: 'ai_extraction' }>, 'kind'>;
 /** Which organization / project / phase / document a value is being authored at. */
@@ -151,15 +152,17 @@ type WorkspaceActions = {
   /** The centre document's live TipTap instance, set by WorkspaceShell as documents mount/unmount. */
   setActiveEditor: (editor: Editor | null) => void;
   /** Appends a user turn + a streaming assistant reply to the Topic's conversation. */
-  sendTopicMessage: (topicId: string, promptText: string, model: string) => void;
-  /** Re-streams the same preceding user prompt into the same assistant message. */
+  sendTopicMessage: (topicId: string, promptText: string, model: string, outputFormat?: TopicChatOutputFormat) => void;
+  /** Re-streams the same preceding user prompt into the same assistant message, in its original format. */
   regenerateTopicMessage: (assistantMessageId: string) => void;
   /** Stops an in-flight reply, keeping whatever text streamed so far. */
   cancelTopicMessage: (assistantMessageId: string) => void;
-  /** "Insert as editable copy" (§16) — plain paragraphs at the cursor, no live link. */
+  /** "Insert as editable copy" (§16) — plain paragraphs or a real table at the cursor, no live link. */
   insertTopicMessageIntoDocument: (messageId: string) => void;
-  /** "Insert as linked content" (§16) — same paragraphs, wrapped with provenance the reader can inspect. */
+  /** "Insert as linked content" (§16) — same content, wrapped with provenance the reader can inspect. */
   insertTopicMessageAsLinkedContent: (messageId: string) => void;
+  /** "Edit before insertion" (§16) for a table response — replaces its rows wholesale. */
+  setTableMessageRows: (messageId: string, rows: string[][]) => void;
 };
 
 /** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
@@ -299,12 +302,50 @@ function modelFromProvenance(provenance: unknown): string {
   return 'claude-sonnet-5';
 }
 
-/** One paragraph per blank-line-separated block — shared by both insert modes. */
+function outputFormatFromProvenance(provenance: unknown): TopicChatOutputFormat {
+  if (typeof provenance === 'object' && provenance !== null && 'outputFormat' in provenance) {
+    const format = (provenance as { outputFormat: unknown }).outputFormat;
+    if (format === 'table' || format === 'text') return format;
+  }
+  return 'text';
+}
+
+/** One paragraph per blank-line-separated block. */
 function textToParagraphs(text: string): JSONContent[] {
   return text.split(/\n{2,}/).map((block) => ({
     type: 'paragraph',
     content: block.trim() === '' ? [] : [{ type: 'text', text: block.replace(/\s+/g, ' ').trim() }],
   }));
+}
+
+/** A real TipTap table node — header row from `rows[0]`, matching Table Node's schema. */
+function tableRowsToTableNode(rows: string[][]): JSONContent[] {
+  return [
+    {
+      type: 'table',
+      content: rows.map((row, rowIndex) => ({
+        type: 'tableRow',
+        content: row.map((cell) => ({
+          type: rowIndex === 0 ? 'tableHeader' : 'tableCell',
+          content: [{ type: 'paragraph', content: cell.trim() === '' ? [] : [{ type: 'text', text: cell }] }],
+        })),
+      })),
+    },
+  ];
+}
+
+/** What a message would insert as, or `null` when there's nothing insertable (§16: "must remain a real editable table, not flattened text"). */
+function messageToEditorContent(message: ChatMessage): JSONContent[] | null {
+  if (message.contentType === 'table') {
+    const content = message.content as Partial<TableMessageContent> | undefined;
+    if (!content || !Array.isArray(content.rows) || content.rows.length === 0) return null;
+    return tableRowsToTableNode(content.rows);
+  }
+  if (message.contentType === 'text' && typeof message.content === 'string') {
+    const text = message.content.trim();
+    return text === '' ? null : textToParagraphs(text);
+  }
+  return null;
 }
 
 /** The preceding user turn's text, if any — the "prompt" a linked block's provenance carries. */
@@ -321,6 +362,7 @@ async function streamIntoMessage(
   assistantMessageId: string,
   model: string,
   turns: ClaudeTurn[],
+  outputFormat: TopicChatOutputFormat,
 ): Promise<void> {
   chatControllers.get(assistantMessageId)?.abort();
   const controller = new AbortController();
@@ -331,7 +373,7 @@ async function streamIntoMessage(
   const project = state.projects[state.activeProjectId];
   if (!topic || !project) return;
 
-  const system = buildTopicChatSystemPrompt(topic, project);
+  const system = buildTopicChatSystemPrompt(topic, project, outputFormat);
   useWorkspaceStore.setState((s) => ({
     chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'pending', text: '' } },
   }));
@@ -354,8 +396,13 @@ async function streamIntoMessage(
     useWorkspaceStore.setState((s) => {
       const message = s.messages[assistantMessageId];
       if (!message) return s;
+      // A table request that didn't parse falls back to showing the raw text
+      // rather than failing silently — the model may have added stray prose.
+      const table = outputFormat === 'table' ? parseTableResponse(text) : null;
+      const updated: ChatMessage =
+        table !== null ? { ...message, contentType: 'table', content: table } : { ...message, contentType: 'text', content: text };
       return {
-        messages: { ...s.messages, [assistantMessageId]: { ...message, content: text } },
+        messages: { ...s.messages, [assistantMessageId]: updated },
         chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'done', text } },
       };
     });
@@ -1039,7 +1086,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     set({ activeEditor: editor });
   },
 
-  sendTopicMessage(topicId, promptText, model) {
+  sendTopicMessage(topicId, promptText, model, outputFormat = 'text') {
     const trimmed = promptText.trim();
     if (trimmed === '') return;
     const state = get();
@@ -1063,7 +1110,8 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       role: 'assistant',
       contentType: 'text',
       content: '',
-      provenance: { model, createdAt: now },
+      // outputFormat rides along so regenerate can replay it later.
+      provenance: { model, createdAt: now, outputFormat },
       createdAt: now,
     };
 
@@ -1080,7 +1128,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       },
     }));
 
-    void streamIntoMessage(topicId, assistantMessage.id, model, turns);
+    void streamIntoMessage(topicId, assistantMessage.id, model, turns, outputFormat);
   },
 
   regenerateTopicMessage(assistantMessageId) {
@@ -1104,12 +1152,19 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       .filter((m): m is ChatMessage => m !== undefined);
     const turns = buildTopicChatTurns(historyBeforePrompt, priorUser.content);
 
-    // Clear the old answer immediately so the UI reads as regenerating, not stuck.
+    // Clear the old answer immediately (and its contentType, in case it was a
+    // table) so the UI reads as regenerating, not stuck on the old shape.
     set((s) => ({
-      messages: { ...s.messages, [assistantMessageId]: { ...assistantMessage, content: '' } },
+      messages: { ...s.messages, [assistantMessageId]: { ...assistantMessage, contentType: 'text', content: '' } },
     }));
 
-    void streamIntoMessage(topic.id, assistantMessageId, modelFromProvenance(assistantMessage.provenance), turns);
+    void streamIntoMessage(
+      topic.id,
+      assistantMessageId,
+      modelFromProvenance(assistantMessage.provenance),
+      turns,
+      outputFormatFromProvenance(assistantMessage.provenance),
+    );
   },
 
   cancelTopicMessage(assistantMessageId) {
@@ -1133,11 +1188,11 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     const message = state.messages[messageId];
     const editor = state.activeEditor;
     if (!message || !editor || editor.isDestroyed) return;
-    if (message.contentType !== 'text' || typeof message.content !== 'string') return;
-    const text = message.content.trim();
-    if (text === '') return;
-    // "Insert as editable copy" (§16) — plain paragraphs, no provenance wrapper.
-    editor.chain().focus().insertContent(textToParagraphs(text)).run();
+    const content = messageToEditorContent(message);
+    if (content === null) return;
+    // "Insert as editable copy" (§16) — real content (paragraphs or a real
+    // table), no provenance wrapper.
+    editor.chain().focus().insertContent(content).run();
   },
 
   insertTopicMessageAsLinkedContent(messageId) {
@@ -1145,13 +1200,12 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     const message = state.messages[messageId];
     const editor = state.activeEditor;
     if (!message || !editor || editor.isDestroyed) return;
-    if (message.contentType !== 'text' || typeof message.content !== 'string') return;
-    const text = message.content.trim();
-    if (text === '') return;
+    const content = messageToEditorContent(message);
+    if (content === null) return;
     const topic = state.topics[message.scopeId];
     if (!topic) return;
 
-    // "Insert as linked content" (§16) — same paragraphs, wrapped with the
+    // "Insert as linked content" (§16) — same content, wrapped with the
     // provenance a reader can inspect: which topic, what prompt produced it,
     // which model, and when.
     editor
@@ -1165,9 +1219,18 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
           createdAt: message.createdAt,
           model: modelFromProvenance(message.provenance),
         },
-        textToParagraphs(text),
+        content,
       )
       .run();
+  },
+
+  setTableMessageRows(messageId, rows) {
+    set((s) => {
+      const message = s.messages[messageId];
+      if (!message || message.contentType !== 'table') return s;
+      const content: TableMessageContent = { rows };
+      return { messages: { ...s.messages, [messageId]: { ...message, content } } };
+    });
   },
 
   /* ---------------- legacy ---------------- */
