@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, FileText, Plus, Search, Sparkles } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
+import { GlobalKnowledgeDialog } from './GlobalKnowledgeDialog';
 import { ProjectAiInstructionsDialog } from './ProjectAiInstructionsDialog';
 import type { FlowDocument, Phase } from '../schema';
 
@@ -23,6 +24,7 @@ export function ProjectNav() {
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [aiInstructionsOpen, setAiInstructionsOpen] = useState(false);
+  const [globalKnowledgeOpen, setGlobalKnowledgeOpen] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
 
   // Shift+wheel → horizontal scroll across the phase/document strip (§5).
@@ -97,12 +99,23 @@ export function ProjectNav() {
               >
                 Project AI Instructions
               </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  setGlobalKnowledgeOpen(true);
+                  setMenuOpen(false);
+                }}
+              >
+                Global Knowledge
+              </MenuItem>
             </div>
           </>
         )}
 
         {aiInstructionsOpen && (
           <ProjectAiInstructionsDialog onClose={() => setAiInstructionsOpen(false)} />
+        )}
+        {globalKnowledgeOpen && (
+          <GlobalKnowledgeDialog onClose={() => setGlobalKnowledgeOpen(false)} />
         )}
       </div>
 

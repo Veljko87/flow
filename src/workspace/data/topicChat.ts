@@ -20,6 +20,7 @@ export function buildTopicChatSystemPrompt(
   topic: Topic,
   project: { aiInstructions: string; aiInstructionsEnabled: boolean },
   outputFormat: TopicChatOutputFormat = 'text',
+  knowledgeContext = '',
 ): string {
   const parts = [
     'You are FluxDoc Topic Chat, an assistant embedded in a professional technical-document ' +
@@ -33,8 +34,34 @@ export function buildTopicChatSystemPrompt(
   if (topic.instructions.trim() !== '') {
     parts.push(`Topic instructions for "${topic.name}":\n${topic.instructions.trim()}`);
   }
+  if (knowledgeContext.trim() !== '') {
+    parts.push(`Global Knowledge (grounding material — cite it, don't just repeat it verbatim):\n${knowledgeContext.trim()}`);
+  }
   if (outputFormat === 'table') parts.push(TABLE_INSTRUCTION);
   return parts.join('\n\n');
+}
+
+/** Brief §4 (Context Combiner) caps combined context at ~50k chars; Global Knowledge reuses the same budget. */
+export const KNOWLEDGE_CONTEXT_CHAR_LIMIT = 50_000;
+
+export type KnowledgeContextSource = { name: string; content?: string };
+
+/**
+ * Merges enabled Global Knowledge sources into one labeled corpus, the same
+ * `--- Source: name ---` convention the Phase 1 Context Combiner used —
+ * consistent formatting for anything that hands the model multiple sources
+ * at once. Sources with no content (still loading, errored, or a type this
+ * build doesn't resolve yet) are silently skipped rather than injecting an
+ * empty section — §21: "never include disabled sources silently" is about
+ * *disabled* sources specifically; an enabled-but-not-ready source isn't
+ * disabled, it just has nothing to contribute yet.
+ */
+export function buildKnowledgeContextBlock(sources: readonly KnowledgeContextSource[]): string {
+  const withContent = sources.filter((s) => s.content !== undefined && s.content.trim() !== '');
+  if (withContent.length === 0) return '';
+  const combined = withContent.map((s) => `--- Source: ${s.name} ---\n${s.content}`).join('\n\n');
+  if (combined.length <= KNOWLEDGE_CONTEXT_CHAR_LIMIT) return combined;
+  return `${combined.slice(0, KNOWLEDGE_CONTEXT_CHAR_LIMIT)}\n\n[Truncated — combined sources exceeded ${KNOWLEDGE_CONTEXT_CHAR_LIMIT.toLocaleString()} characters.]`;
 }
 
 export type TableMessageContent = { rows: string[][] };

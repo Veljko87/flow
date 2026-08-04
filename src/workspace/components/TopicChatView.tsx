@@ -10,10 +10,12 @@ import type { ChatMessage, Topic } from '../schema';
  * selected Topic. Responses render as editorial blocks, not chat bubbles,
  * per §16's explicit steer away from "heavy chat bubbles".
  *
- * Global Knowledge, file/webpage/text/web-search sources, and the Agent
- * entry point are Task E (§21/§22) — the composer's `+` source menu is a
- * disabled, honestly-labelled placeholder until then rather than a dead menu
- * that looks live.
+ * The GK checkbox includes enabled project-level Global Knowledge sources
+ * (§21) — managed from the project menu's "Global Knowledge" dialog, not
+ * here; this composer only decides whether *this* turn uses them. File/
+ * webpage/text/web-search *attachment from the composer itself*, and the
+ * Agent entry point, remain a follow-up — the `+` source menu stays a
+ * disabled, honestly-labelled placeholder until then.
  */
 const MODELS = [
   { value: 'claude-sonnet-5', label: 'Sonnet 5' },
@@ -41,11 +43,20 @@ export function TopicChatView({ topic }: { topic: Topic }) {
   const insertTopicMessageIntoDocument = useWorkspaceStore((s) => s.insertTopicMessageIntoDocument);
   const insertTopicMessageAsLinkedContent = useWorkspaceStore((s) => s.insertTopicMessageAsLinkedContent);
   const setTableMessageRows = useWorkspaceStore((s) => s.setTableMessageRows);
+  const project = useWorkspaceStore((s) => s.projects[s.activeProjectId]);
+  const knowledgeSources = useWorkspaceStore((s) => s.knowledgeSources);
 
   const [prompt, setPrompt] = useState('');
   const [model, setModel] = useState<string>('claude-sonnet-5');
   const [asTable, setAsTable] = useState(false);
+  const [useGlobalKnowledge, setUseGlobalKnowledge] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+
+  // §21: "show the active source list before execution" — the checkbox's own
+  // tooltip is that list, so a user can see exactly what "on" means right now.
+  const enabledGlobalSources = (project?.globalKnowledgeSourceIds ?? [])
+    .map((id) => knowledgeSources[id])
+    .filter((s): s is NonNullable<typeof s> => s !== undefined && s.enabled);
 
   const messages = topic.messageIds
     .map((id) => messagesMap[id])
@@ -63,7 +74,7 @@ export function TopicChatView({ topic }: { topic: Topic }) {
   const submit = () => {
     const trimmed = prompt.trim();
     if (trimmed === '' || anyStreaming) return;
-    sendTopicMessage(topic.id, trimmed, model, asTable ? 'table' : 'text');
+    sendTopicMessage(topic.id, trimmed, model, asTable ? 'table' : 'text', useGlobalKnowledge);
     setPrompt('');
   };
 
@@ -110,7 +121,7 @@ export function TopicChatView({ topic }: { topic: Topic }) {
           <div className="mt-1 flex items-center gap-1.5">
             <button
               className="icon-btn !p-1"
-              title="Files, webpage, text, web search, and Global Knowledge arrive in Task E"
+              title="Files, webpage, and web search sources arrive in a follow-up — attach Global Knowledge sources via the project menu for now"
               disabled
             >
               <SquarePlus size={13} />
@@ -123,6 +134,22 @@ export function TopicChatView({ topic }: { topic: Topic }) {
             >
               <Table2 size={13} />
             </button>
+            <label
+              className="flex items-center gap-1 text-[10px] text-ink-3"
+              title={
+                enabledGlobalSources.length === 0
+                  ? 'No Global Knowledge sources yet — add some from the project menu'
+                  : `Includes: ${enabledGlobalSources.map((s) => s.name || s.reference).join(', ')}`
+              }
+            >
+              <input
+                type="checkbox"
+                checked={useGlobalKnowledge}
+                disabled={enabledGlobalSources.length === 0}
+                onChange={(e) => setUseGlobalKnowledge(e.target.checked)}
+              />
+              GK
+            </label>
             <select
               className="field !w-auto !py-1 !text-[10px]"
               aria-label="Model"

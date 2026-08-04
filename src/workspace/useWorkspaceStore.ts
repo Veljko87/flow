@@ -11,6 +11,8 @@ import type {
   ChatMessage,
   DocumentSettings,
   FlowDocument,
+  KnowledgeSource,
+  KnowledgeSourceType,
   Phase,
   RightTab,
   Topic,
@@ -29,10 +31,16 @@ import {
   revokeApproval,
 } from './data/values';
 import type { Asset, FieldDefinition, FieldValue, FieldValueType, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
+import { resolveAllFields } from './data/resolve';
 import { streamClaude } from './data/claudeClient';
 import type { ClaudeTurn } from './data/claudeClient';
-import { buildTopicChatSystemPrompt, buildTopicChatTurns, parseTableResponse } from './data/topicChat';
-import type { TableMessageContent, TopicChatOutputFormat } from './data/topicChat';
+import {
+  buildKnowledgeContextBlock,
+  buildTopicChatSystemPrompt,
+  buildTopicChatTurns,
+  parseTableResponse,
+} from './data/topicChat';
+import type { KnowledgeContextSource, TableMessageContent, TopicChatOutputFormat } from './data/topicChat';
 
 type ExtractionSource = Omit<Extract<ValueSource, { kind: 'ai_extraction' }>, 'kind'>;
 /** Which organization / project / phase / document a value is being authored at. */
@@ -158,7 +166,13 @@ type WorkspaceActions = {
   /** The centre document's live TipTap instance, set by WorkspaceShell as documents mount/unmount. */
   setActiveEditor: (editor: Editor | null) => void;
   /** Appends a user turn + a streaming assistant reply to the Topic's conversation. */
-  sendTopicMessage: (topicId: string, promptText: string, model: string, outputFormat?: TopicChatOutputFormat) => void;
+  sendTopicMessage: (
+    topicId: string,
+    promptText: string,
+    model: string,
+    outputFormat?: TopicChatOutputFormat,
+    useGlobalKnowledge?: boolean,
+  ) => void;
   /** Re-streams the same preceding user prompt into the same assistant message, in its original format. */
   regenerateTopicMessage: (assistantMessageId: string) => void;
   /** Stops an in-flight reply, keeping whatever text streamed so far. */
@@ -171,6 +185,21 @@ type WorkspaceActions = {
   setTableMessageRows: (messageId: string, rows: string[][]) => void;
   /** Drag-and-drop into the document (§16 "drag into active document") — drops at the cursor position under the pointer, as an editable copy. */
   insertTopicMessageAtPosition: (messageId: string, pos: number) => void;
+
+  /* Global Knowledge (§21) */
+  /** Adds a source at project scope ('global') or Topic scope ('topic', with topicId). A 'webpage' source fetches its content immediately. */
+  addKnowledgeSource: (input: {
+    scope: 'global' | 'topic';
+    topicId?: string;
+    type: KnowledgeSourceType;
+    name: string;
+    reference: string;
+    content?: string;
+  }) => string;
+  toggleKnowledgeSourceEnabled: (id: string) => void;
+  /** Retries a 'webpage' source's fetch after it errored. */
+  refetchKnowledgeSource: (id: string) => void;
+  removeKnowledgeSource: (id: string) => void;
 };
 
 /** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
@@ -318,6 +347,49 @@ function outputFormatFromProvenance(provenance: unknown): TopicChatOutputFormat 
   return 'text';
 }
 
+function useGlobalKnowledgeFromProvenance(provenance: unknown): boolean {
+  if (typeof provenance === 'object' && provenance !== null && 'useGlobalKnowledge' in provenance) {
+    return (provenance as { useGlobalKnowledge: unknown }).useGlobalKnowledge === true;
+  }
+  return false;
+}
+
+/**
+ * A `nominal-data` Global Knowledge source resolves live at chat time rather
+ * than from cached `.content` — Nominal Data changes underneath it, and a
+ * stale snapshot would actively mislead the chat it's meant to ground.
+ */
+function liveNominalDataSnapshot(state: WorkspaceStore): string {
+  const project = state.projects[state.activeProjectId];
+  if (!project) return '';
+  const chain = {
+    organizationId: project.organizationId,
+    projectId: project.id,
+    phaseId: project.activePhaseId,
+    documentId: project.activeDocumentId,
+  };
+  const effective = resolveAllFields(state.fieldDefinitions, state.fieldValues, chain);
+  return effective
+    .filter((e) => e.value !== undefined)
+    .map((e) => `${e.definition.namespace ? `${e.definition.namespace}:` : ''}${e.definition.key}: ${e.text}`)
+    .join('\n');
+}
+
+function knowledgeSourceContent(source: KnowledgeSource, state: WorkspaceStore): string | undefined {
+  return source.type === 'nominal-data' ? liveNominalDataSnapshot(state) : source.content;
+}
+
+/** Enabled global sources only (§21: "never include disabled sources silently"). */
+function resolveGlobalKnowledgeContext(state: WorkspaceStore): string {
+  const project = state.projects[state.activeProjectId];
+  if (!project) return '';
+  const sources: KnowledgeContextSource[] = project.globalKnowledgeSourceIds
+    .map((id) => state.knowledgeSources[id])
+    .filter((s): s is KnowledgeSource => s !== undefined && s.enabled)
+    .map((s) => ({ name: s.name, content: knowledgeSourceContent(s, state) }));
+  return buildKnowledgeContextBlock(sources);
+}
+
 /** One paragraph per blank-line-separated block. */
 function textToParagraphs(text: string): JSONContent[] {
   return text.split(/\n{2,}/).map((block) => ({
@@ -371,6 +443,7 @@ async function streamIntoMessage(
   model: string,
   turns: ClaudeTurn[],
   outputFormat: TopicChatOutputFormat,
+  useGlobalKnowledge: boolean,
 ): Promise<void> {
   chatControllers.get(assistantMessageId)?.abort();
   const controller = new AbortController();
@@ -381,7 +454,8 @@ async function streamIntoMessage(
   const project = state.projects[state.activeProjectId];
   if (!topic || !project) return;
 
-  const system = buildTopicChatSystemPrompt(topic, project, outputFormat);
+  const knowledgeContext = useGlobalKnowledge ? resolveGlobalKnowledgeContext(state) : '';
+  const system = buildTopicChatSystemPrompt(topic, project, outputFormat, knowledgeContext);
   useWorkspaceStore.setState((s) => ({
     chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'pending', text: '' } },
   }));
@@ -422,6 +496,50 @@ async function streamIntoMessage(
     }));
   } finally {
     chatControllers.delete(assistantMessageId);
+  }
+}
+
+/**
+ * Fetches a webpage source's readable text through the Phase 1 proxy
+ * (`/api/fetch-url` — same server route the old Weblink Node used, bypassing
+ * browser CORS). Status/error are shown per source (§21: "show source status
+ * and errors"), never thrown past this function.
+ */
+async function fetchWebpageKnowledgeSource(sourceId: string, url: string): Promise<void> {
+  useWorkspaceStore.setState((s) => {
+    const source = s.knowledgeSources[sourceId];
+    if (!source) return s;
+    return { knowledgeSources: { ...s.knowledgeSources, [sourceId]: { ...source, status: 'loading', error: undefined } } };
+  });
+  try {
+    const res = await fetch(`/api/fetch-url?url=${encodeURIComponent(url)}`);
+    const body = (await res.json().catch(() => ({}))) as { title?: unknown; text?: unknown; error?: unknown };
+    if (!res.ok) {
+      throw new Error(typeof body.error === 'string' ? body.error : `HTTP ${res.status}`);
+    }
+    const text = typeof body.text === 'string' ? body.text : '';
+    useWorkspaceStore.setState((s) => {
+      const source = s.knowledgeSources[sourceId];
+      if (!source) return s;
+      return {
+        knowledgeSources: {
+          ...s.knowledgeSources,
+          [sourceId]: {
+            ...source,
+            status: 'ready',
+            content: text,
+            name: source.name.trim() !== '' ? source.name : typeof body.title === 'string' && body.title.trim() !== '' ? body.title : url,
+          },
+        },
+      };
+    });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Fetch failed.';
+    useWorkspaceStore.setState((s) => {
+      const source = s.knowledgeSources[sourceId];
+      if (!source) return s;
+      return { knowledgeSources: { ...s.knowledgeSources, [sourceId]: { ...source, status: 'error', error: message } } };
+    });
   }
 }
 
@@ -1142,7 +1260,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     set({ activeEditor: editor });
   },
 
-  sendTopicMessage(topicId, promptText, model, outputFormat = 'text') {
+  sendTopicMessage(topicId, promptText, model, outputFormat = 'text', useGlobalKnowledge = false) {
     const trimmed = promptText.trim();
     if (trimmed === '') return;
     const state = get();
@@ -1166,8 +1284,8 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       role: 'assistant',
       contentType: 'text',
       content: '',
-      // outputFormat rides along so regenerate can replay it later.
-      provenance: { model, createdAt: now, outputFormat },
+      // outputFormat/useGlobalKnowledge ride along so regenerate can replay them later.
+      provenance: { model, createdAt: now, outputFormat, useGlobalKnowledge },
       createdAt: now,
     };
 
@@ -1184,7 +1302,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       },
     }));
 
-    void streamIntoMessage(topicId, assistantMessage.id, model, turns, outputFormat);
+    void streamIntoMessage(topicId, assistantMessage.id, model, turns, outputFormat, useGlobalKnowledge);
   },
 
   regenerateTopicMessage(assistantMessageId) {
@@ -1220,6 +1338,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       modelFromProvenance(assistantMessage.provenance),
       turns,
       outputFormatFromProvenance(assistantMessage.provenance),
+      useGlobalKnowledgeFromProvenance(assistantMessage.provenance),
     );
   },
 
@@ -1300,6 +1419,99 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       if (!message || message.contentType !== 'table') return s;
       const content: TableMessageContent = { rows };
       return { messages: { ...s.messages, [messageId]: { ...message, content } } };
+    });
+  },
+
+  /* ---------------- Global Knowledge ---------------- */
+
+  addKnowledgeSource(input) {
+    const state = get();
+    const project = state.projects[state.activeProjectId];
+    if (!project) return '';
+    if (input.scope === 'topic' && (!input.topicId || !state.topics[input.topicId])) return '';
+
+    // A webpage source with no name leaves it blank so the fetch can fill in
+    // the page's real title — defaulting to the URL here would make that
+    // fallback in fetchWebpageKnowledgeSource() unreachable (name is never
+    // "empty" by the time the fetch resolves).
+    const name = input.name.trim() || (input.type === 'webpage' ? '' : input.reference);
+    const source: KnowledgeSource = {
+      id: `ks-${newId()}`,
+      projectId: project.id,
+      type: input.type,
+      name,
+      reference: input.reference,
+      content: input.content,
+      scope: input.scope,
+      status: input.type === 'webpage' ? 'idle' : 'ready',
+      enabled: true,
+    };
+
+    set((s) => {
+      const knowledgeSources = { ...s.knowledgeSources, [source.id]: source };
+      if (input.scope === 'global') {
+        return {
+          knowledgeSources,
+          projects: {
+            ...s.projects,
+            [project.id]: { ...project, globalKnowledgeSourceIds: [...project.globalKnowledgeSourceIds, source.id] },
+          },
+        };
+      }
+      const topic = s.topics[input.topicId as string];
+      if (!topic) return { knowledgeSources };
+      return {
+        knowledgeSources,
+        topics: {
+          ...s.topics,
+          [topic.id]: { ...topic, localKnowledgeSourceIds: [...topic.localKnowledgeSourceIds, source.id] },
+        },
+      };
+    });
+
+    if (input.type === 'webpage') void fetchWebpageKnowledgeSource(source.id, input.reference);
+    return source.id;
+  },
+
+  toggleKnowledgeSourceEnabled(id) {
+    set((s) => {
+      const source = s.knowledgeSources[id];
+      if (!source) return s;
+      return { knowledgeSources: { ...s.knowledgeSources, [id]: { ...source, enabled: !source.enabled } } };
+    });
+  },
+
+  refetchKnowledgeSource(id) {
+    const source = get().knowledgeSources[id];
+    if (!source || source.type !== 'webpage') return;
+    void fetchWebpageKnowledgeSource(id, source.reference);
+  },
+
+  removeKnowledgeSource(id) {
+    set((s) => {
+      if (!s.knowledgeSources[id]) return s;
+      const knowledgeSources = { ...s.knowledgeSources };
+      delete knowledgeSources[id];
+
+      const projects = { ...s.projects };
+      for (const [projectId, proj] of Object.entries(projects)) {
+        if (proj.globalKnowledgeSourceIds.includes(id)) {
+          projects[projectId] = {
+            ...proj,
+            globalKnowledgeSourceIds: proj.globalKnowledgeSourceIds.filter((sourceId) => sourceId !== id),
+          };
+        }
+      }
+      const topics = { ...s.topics };
+      for (const [topicId, topic] of Object.entries(topics)) {
+        if (topic.localKnowledgeSourceIds.includes(id)) {
+          topics[topicId] = {
+            ...topic,
+            localKnowledgeSourceIds: topic.localKnowledgeSourceIds.filter((sourceId) => sourceId !== id),
+          };
+        }
+      }
+      return { knowledgeSources, projects, topics };
     });
   },
 

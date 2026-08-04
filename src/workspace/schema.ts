@@ -239,6 +239,7 @@ export const knowledgeSourceTypeSchema = z.enum([
   'text',
   'web-search',
 ]);
+export type KnowledgeSourceType = z.infer<typeof knowledgeSourceTypeSchema>;
 
 export const knowledgeSourceSchema = z.looseObject({
   id: z.string(),
@@ -247,6 +248,14 @@ export const knowledgeSourceSchema = z.looseObject({
   name: z.string(),
   /** A reference (path/url/id) — never an API key or secret (spec §24). */
   reference: z.string(),
+  /**
+   * Fetched or entered text — still never a credential, just the content
+   * itself (spec §24: "persist source references, not API keys" extends
+   * naturally to the content those references resolve to). Absent for a
+   * `nominal-data` source, whose content is resolved live at chat time
+   * rather than cached, since Nominal Data changes underneath it.
+   */
+  content: z.string().optional(),
   scope: z.enum(['global', 'topic']),
   status: z.enum(['idle', 'loading', 'ready', 'error']),
   error: z.string().optional(),

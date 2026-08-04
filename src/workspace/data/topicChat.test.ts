@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { buildTopicChatSystemPrompt, buildTopicChatTurns, parseTableResponse } from './topicChat';
+import {
+  buildKnowledgeContextBlock,
+  buildTopicChatSystemPrompt,
+  buildTopicChatTurns,
+  KNOWLEDGE_CONTEXT_CHAR_LIMIT,
+  parseTableResponse,
+} from './topicChat';
 import type { ChatMessage, Topic } from '../schema';
 
 function topic(over: Partial<Topic> = {}): Topic {
@@ -55,6 +61,20 @@ describe('buildTopicChatSystemPrompt', () => {
     const asTable = buildTopicChatSystemPrompt(topic(), { aiInstructions: '', aiInstructionsEnabled: false }, 'table');
     expect(asText).not.toContain('```json');
     expect(asTable).toContain('```json');
+  });
+
+  it('includes Global Knowledge context only when non-blank', () => {
+    const withContext = buildTopicChatSystemPrompt(
+      topic(),
+      { aiInstructions: '', aiInstructionsEnabled: false },
+      'text',
+      '--- Source: gazette.pdf ---\nMax height 12m.',
+    );
+    expect(withContext).toContain('Global Knowledge');
+    expect(withContext).toContain('Max height 12m.');
+
+    const withoutContext = buildTopicChatSystemPrompt(topic(), { aiInstructions: '', aiInstructionsEnabled: false }, 'text', '   ');
+    expect(withoutContext).not.toContain('Global Knowledge');
   });
 });
 
@@ -128,5 +148,35 @@ describe('buildTopicChatTurns', () => {
   it('skips a blank text message rather than sending an empty turn', () => {
     const history = [msg({ content: '   ' })];
     expect(buildTopicChatTurns(history, 'next')).toEqual([{ role: 'user', content: 'next' }]);
+  });
+});
+
+describe('buildKnowledgeContextBlock', () => {
+  it('labels each source, Context-Combiner style', () => {
+    const block = buildKnowledgeContextBlock([
+      { name: 'gazette.pdf', content: 'Max height 12m.' },
+      { name: 'site notes', content: 'South-facing lot.' },
+    ]);
+    expect(block).toBe('--- Source: gazette.pdf ---\nMax height 12m.\n\n--- Source: site notes ---\nSouth-facing lot.');
+  });
+
+  it('skips sources with no content — not ready yet, not "disabled" (§21)', () => {
+    const block = buildKnowledgeContextBlock([
+      { name: 'loading.pdf', content: undefined },
+      { name: 'blank', content: '   ' },
+      { name: 'real', content: 'text' },
+    ]);
+    expect(block).toBe('--- Source: real ---\ntext');
+  });
+
+  it('returns empty when nothing has content, rather than an empty section', () => {
+    expect(buildKnowledgeContextBlock([])).toBe('');
+    expect(buildKnowledgeContextBlock([{ name: 'x', content: undefined }])).toBe('');
+  });
+
+  it('truncates past the shared ~50k budget with a visible warning', () => {
+    const block = buildKnowledgeContextBlock([{ name: 'huge', content: 'x'.repeat(KNOWLEDGE_CONTEXT_CHAR_LIMIT + 100) }]);
+    expect(block).toContain('[Truncated');
+    expect(block.length).toBeLessThan(KNOWLEDGE_CONTEXT_CHAR_LIMIT + 200);
   });
 });
