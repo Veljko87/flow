@@ -483,6 +483,40 @@ describe('workspace store value actions', () => {
     useWorkspaceStore.getState().approveFieldValue('nope');
     expect(useWorkspaceStore.getState().fieldValues).toBe(before);
   });
+
+  it('records an uploaded image as both asset metadata and the field value (§4.1)', () => {
+    useWorkspaceStore.getState().setImageFieldValue('f1', at, {
+      assetId: 'asset-1',
+      fileName: 'stamp.png',
+      mimeType: 'image/png',
+      width: 200,
+      height: 100,
+      byteSize: 4096,
+      contentHash: 'deadbeef',
+    });
+
+    expect(useWorkspaceStore.getState().assets['asset-1']).toMatchObject({
+      id: 'asset-1',
+      fileName: 'stamp.png',
+      mimeType: 'image/png',
+      revision: 1,
+    });
+    const value = Object.values(useWorkspaceStore.getState().fieldValues)[0];
+    expect(value.value).toEqual({
+      type: 'image',
+      image: {
+        assetId: 'asset-1',
+        fileName: 'stamp.png',
+        mimeType: 'image/png',
+        width: 200,
+        height: 100,
+        altText: undefined,
+        caption: undefined,
+      },
+    });
+    // It goes through setFieldValue, so it's a normal manual/draft value like any other.
+    expect(value.status).toBe('draft');
+  });
 });
 
 /* ------------------------------------------------------------------ */

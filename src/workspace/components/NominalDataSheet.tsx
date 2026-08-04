@@ -4,7 +4,9 @@ import { useWorkspaceStore } from '../useWorkspaceStore';
 import { FALLBACK_SECTION_KEY, fieldLabel, getSections, sectionLabel } from '../data/sections';
 import { resolveField, scopeIdFor } from '../data/resolve';
 import type { ScopeChain } from '../data/resolve';
+import { FIELD_VALUE_TYPES } from '../data/types';
 import type { FieldDefinition, FieldValue, FieldValueType } from '../data/types';
+import { ImageFieldCell, LinkFieldCell } from './FieldValueCell';
 import { SourceButton, StatusBadge } from './SourcePopover';
 
 /**
@@ -13,9 +15,11 @@ import { SourceButton, StatusBadge } from './SourcePopover';
  * each row carries a status badge and a source popover with confirm/correct/
  * approve/revoke actions per §2.1.
  *
- * Image and link value types, and dedicated Individual/Plan entity rosters,
- * are out of scope here — they land in commit 5. A field with one of those
- * value types still shows its current text read-only rather than disappearing.
+ * `image` and `link` fields (brief §4) get their own cells — upload/drag-drop
+ * with a thumbnail, and a clickable link with an explicit title fetch —
+ * defined in `FieldValueCell.tsx`. Dedicated Individual/Plan entity rosters
+ * (brief §1.1/§1.2) are still out of scope: those are structured entities,
+ * not key/value fields, and building their roster UI is separate work.
  */
 export function NominalDataSheet() {
   const project = useWorkspaceStore((s) => s.projects[s.activeProjectId]);
@@ -107,7 +111,17 @@ function SectionGroup({
           onClick={() => {
             const key = window.prompt('New field key:');
             if (key === null || key.trim() === '') return;
-            const id = addFieldDefinition({ key, sectionKey });
+            const typeRaw = window.prompt(
+              `Value type — one of ${FIELD_VALUE_TYPES.join(', ')}:`,
+              'text',
+            );
+            if (typeRaw === null) return;
+            const valueType = FIELD_VALUE_TYPES.find((t) => t === typeRaw.trim());
+            if (valueType === undefined) {
+              window.alert(`"${typeRaw}" isn't a value type. Use one of: ${FIELD_VALUE_TYPES.join(', ')}.`);
+              return;
+            }
+            const id = addFieldDefinition({ key, sectionKey, valueType });
             if (id === '') window.alert(`A field named "${key.trim()}" already exists at this scope.`);
           }}
         >
@@ -149,9 +163,10 @@ function promptForValue(valueType: FieldValueType, currentText: string): FieldVa
     const raw = window.prompt('Value (YYYY-MM-DD):', currentText);
     return raw === null ? null : { type: 'date', date: raw.trim() };
   }
-  // image / link / reference values aren't editable through this prompt yet
-  // (commit 5); fall through to text so the row stays inspectable rather than
-  // dead.
+  // `reference` (points at an Individual/Plan) has no roster UI to pick from
+  // yet — the roster itself is future work, not this commit's field types —
+  // so it falls through to a plain text prompt rather than being dead.
+  // `image`/`link` never reach this function; FieldRow renders their own cells.
   const raw = window.prompt('Value:', currentText);
   return raw === null ? null : { type: 'text', text: raw };
 }
@@ -169,6 +184,7 @@ function FieldRow({
 }) {
   const fieldValues = useWorkspaceStore((s) => s.fieldValues);
   const setFieldValue = useWorkspaceStore((s) => s.setFieldValue);
+  const setImageFieldValue = useWorkspaceStore((s) => s.setImageFieldValue);
   const renameFieldDefinitionKey = useWorkspaceStore((s) => s.renameFieldDefinitionKey);
   const deleteFieldDefinition = useWorkspaceStore((s) => s.deleteFieldDefinition);
   const reorderFieldDefinition = useWorkspaceStore((s) => s.reorderFieldDefinition);
@@ -224,17 +240,30 @@ function FieldRow({
         {definition.required && <span className="ml-0.5 text-(--danger)">*</span>}
       </button>
 
-      <button
-        className="field !min-w-0 flex-1 truncate !py-1 text-left disabled:cursor-default disabled:opacity-70"
-        title={editable ? effective.text || '—' : 'Read-only here — the owning scope is not active'}
-        disabled={!editable}
-        onClick={() => {
-          const next = promptForValue(definition.valueType, effective.text);
-          if (next !== null) commit(next);
-        }}
-      >
-        {effective.text === '' ? <span className="text-ink-4">—</span> : effective.text}
-      </button>
+      {definition.valueType === 'image' ? (
+        <ImageFieldCell
+          effective={effective}
+          editable={editable}
+          onUpload={(result) => {
+            if (scopeId === undefined) return;
+            setImageFieldValue(definition.id, { scopeType: definition.scopeType, scopeId }, result);
+          }}
+        />
+      ) : definition.valueType === 'link' ? (
+        <LinkFieldCell effective={effective} editable={editable} onChange={(link) => commit({ type: 'link', link })} />
+      ) : (
+        <button
+          className="field !min-w-0 flex-1 truncate !py-1 text-left disabled:cursor-default disabled:opacity-70"
+          title={editable ? effective.text || '—' : 'Read-only here — the owning scope is not active'}
+          disabled={!editable}
+          onClick={() => {
+            const next = promptForValue(definition.valueType, effective.text);
+            if (next !== null) commit(next);
+          }}
+        >
+          {effective.text === '' ? <span className="text-ink-4">—</span> : effective.text}
+        </button>
+      )}
 
       <StatusBadge status={effective.status} />
 

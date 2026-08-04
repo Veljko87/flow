@@ -26,7 +26,7 @@ import {
   markValuesStaleForAsset,
   revokeApproval,
 } from './data/values';
-import type { FieldDefinition, FieldValue, FieldValueType, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
+import type { Asset, FieldDefinition, FieldValue, FieldValueType, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
 
 type ExtractionSource = Omit<Extract<ValueSource, { kind: 'ai_extraction' }>, 'kind'>;
 /** Which organization / project / phase / document a value is being authored at. */
@@ -96,6 +96,18 @@ type WorkspaceActions = {
   deleteFieldDefinition: (fieldId: string) => void;
   /** Reorders within the definition's own section. */
   reorderFieldDefinition: (fieldId: string, toIndex: number) => void;
+
+  /**
+   * Records an uploaded image as both an `Asset` (metadata — bytes already
+   * live in IndexedDB, see `data/imageUpload.ts`) and the field's value.
+   * Brief §4.1.
+   */
+  setImageFieldValue: (
+    fieldId: string,
+    scope: ValueScope,
+    upload: { assetId: string; fileName: string; mimeType: string; width: number; height: number; byteSize: number; contentHash: string },
+    options?: { altText?: string; caption?: string },
+  ) => void;
 
   /* nominal data values (task brief §2) */
   setFieldValue: (fieldId: string, scope: ValueScope, value: FieldValue) => void;
@@ -765,6 +777,35 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
         fieldDefinitions[d.id] = { ...d, order: index };
       });
       return { fieldDefinitions };
+    });
+  },
+
+  setImageFieldValue(fieldId, scope, upload, options) {
+    const now = new Date().toISOString();
+    const asset: Asset = {
+      id: upload.assetId,
+      fileName: upload.fileName,
+      mimeType: upload.mimeType,
+      byteSize: upload.byteSize,
+      width: upload.width,
+      height: upload.height,
+      contentHash: upload.contentHash,
+      revision: 1,
+      uploadedAt: now,
+      uploadedByUserId: get().localUser.id,
+    };
+    set((s) => ({ assets: { ...s.assets, [asset.id]: asset } }));
+    get().setFieldValue(fieldId, scope, {
+      type: 'image',
+      image: {
+        assetId: upload.assetId,
+        fileName: upload.fileName,
+        mimeType: upload.mimeType,
+        width: upload.width,
+        height: upload.height,
+        altText: options?.altText,
+        caption: options?.caption,
+      },
     });
   },
 
