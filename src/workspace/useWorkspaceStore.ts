@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import type { Editor } from '@tiptap/core';
 import {
   createDocument,
   createEmptyWorkspace,
@@ -7,6 +8,7 @@ import {
   workspaceStateSchema,
 } from './schema';
 import type {
+  ChatMessage,
   DocumentSettings,
   FlowDocument,
   Phase,
@@ -27,10 +29,20 @@ import {
   revokeApproval,
 } from './data/values';
 import type { Asset, FieldDefinition, FieldValue, FieldValueType, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
+import { streamClaude } from './data/claudeClient';
+import type { ClaudeTurn } from './data/claudeClient';
+import { buildTopicChatSystemPrompt, buildTopicChatTurns } from './data/topicChat';
 
 type ExtractionSource = Omit<Extract<ValueSource, { kind: 'ai_extraction' }>, 'kind'>;
 /** Which organization / project / phase / document a value is being authored at. */
 type ValueScope = { scopeType: ScopeType; scopeId: string };
+
+/** Topic Chat streaming status, keyed by assistant message id. Never persisted. */
+export type ChatStreamStatus = {
+  status: 'pending' | 'streaming' | 'done' | 'error';
+  text: string;
+  error?: string;
+};
 
 export const WORKSPACE_STORAGE_KEY = 'fluxdoc-workspace';
 
@@ -74,9 +86,11 @@ type WorkspaceActions = {
   /** Page size, orientation, margins, zoom, and view preferences (spec §Task B.2). */
   updateDocumentSettings: (documentId: string, patch: Partial<DocumentSettings>) => void;
 
-  /* topics (structure only in Task A; chat arrives in Task D) */
+  /* topics */
   addTopic: (documentId: string, name?: string) => string;
   renameTopic: (topicId: string, name: string) => void;
+  /** Grounds Topic Chat (§16) — injected into its system prompt every turn. */
+  setTopicInstructions: (topicId: string, instructions: string) => void;
   duplicateTopic: (topicId: string) => void;
   reorderTopic: (topicId: string, toIndex: number) => void;
   deleteTopic: (topicId: string) => void;
@@ -132,9 +146,27 @@ type WorkspaceActions = {
 
   /* testing / import */
   replaceWorkspace: (next: WorkspaceState) => void;
+
+  /* topic chat (Phase 2A §16) */
+  /** The centre document's live TipTap instance, set by WorkspaceShell as documents mount/unmount. */
+  setActiveEditor: (editor: Editor | null) => void;
+  /** Appends a user turn + a streaming assistant reply to the Topic's conversation. */
+  sendTopicMessage: (topicId: string, promptText: string, model: string) => void;
+  /** Re-streams the same preceding user prompt into the same assistant message. */
+  regenerateTopicMessage: (assistantMessageId: string) => void;
+  /** Stops an in-flight reply, keeping whatever text streamed so far. */
+  cancelTopicMessage: (assistantMessageId: string) => void;
+  /** "Insert as editable copy" (§16) — plain paragraphs at the cursor, no live link. */
+  insertTopicMessageIntoDocument: (messageId: string) => void;
 };
 
-export type WorkspaceStore = WorkspaceState & WorkspaceActions;
+/** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
+type EphemeralUIState = {
+  chatStreamState: Record<string, ChatStreamStatus>;
+  activeEditor: Editor | null;
+};
+
+export type WorkspaceStore = WorkspaceState & WorkspaceActions & EphemeralUIState;
 
 /* ------------------------------------------------------------------ */
 /* Load                                                                */
@@ -247,11 +279,87 @@ function moveInArray<T>(items: T[], from: number, to: number): T[] {
 }
 
 /* ------------------------------------------------------------------ */
+/* Topic chat streaming                                                */
+/* ------------------------------------------------------------------ */
+
+/**
+ * One in-flight controller per assistant message, mirroring the Phase 1 LLM
+ * runner's discipline (`src/store/llmRunner.ts`): superseded/cancelled
+ * requests abort rather than racing to write a stale result.
+ */
+const chatControllers = new Map<string, AbortController>();
+
+function modelFromProvenance(provenance: unknown): string {
+  if (typeof provenance === 'object' && provenance !== null && 'model' in provenance) {
+    const model = (provenance as { model: unknown }).model;
+    if (typeof model === 'string' && model.trim() !== '') return model;
+  }
+  return 'claude-sonnet-5';
+}
+
+/** Streams a Claude turn into an already-created assistant message, in place. */
+async function streamIntoMessage(
+  topicId: string,
+  assistantMessageId: string,
+  model: string,
+  turns: ClaudeTurn[],
+): Promise<void> {
+  chatControllers.get(assistantMessageId)?.abort();
+  const controller = new AbortController();
+  chatControllers.set(assistantMessageId, controller);
+
+  const state = useWorkspaceStore.getState();
+  const topic = state.topics[topicId];
+  const project = state.projects[state.activeProjectId];
+  if (!topic || !project) return;
+
+  const system = buildTopicChatSystemPrompt(topic, project);
+  useWorkspaceStore.setState((s) => ({
+    chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'pending', text: '' } },
+  }));
+
+  try {
+    const text = await streamClaude(
+      { model, maxTokens: 2048, system, messages: turns },
+      {
+        onText: (accumulated) => {
+          useWorkspaceStore.setState((s) => ({
+            chatStreamState: {
+              ...s.chatStreamState,
+              [assistantMessageId]: { status: 'streaming', text: accumulated },
+            },
+          }));
+        },
+      },
+      controller.signal,
+    );
+    useWorkspaceStore.setState((s) => {
+      const message = s.messages[assistantMessageId];
+      if (!message) return s;
+      return {
+        messages: { ...s.messages, [assistantMessageId]: { ...message, content: text } },
+        chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'done', text } },
+      };
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return; // cancelled — see cancelTopicMessage
+    const message = err instanceof Error ? err.message : 'Claude request failed.';
+    useWorkspaceStore.setState((s) => ({
+      chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'error', text: '', error: message } },
+    }));
+  } finally {
+    chatControllers.delete(assistantMessageId);
+  }
+}
+
+/* ------------------------------------------------------------------ */
 /* Store                                                               */
 /* ------------------------------------------------------------------ */
 
 export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
   ...loadInitialWorkspace(),
+  chatStreamState: {},
+  activeEditor: null,
 
   /* ---------------- selection ---------------- */
 
@@ -635,6 +743,14 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     });
   },
 
+  setTopicInstructions(topicId, instructions) {
+    set((s) => {
+      const topic = s.topics[topicId];
+      if (!topic) return s;
+      return { topics: { ...s.topics, [topicId]: { ...topic, instructions } } };
+    });
+  },
+
   duplicateTopic(topicId) {
     const state = get();
     const source = state.topics[topicId];
@@ -897,6 +1013,117 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     const { values, affectedIds } = markValuesStaleForAsset(get().fieldValues, assetId, now);
     if (affectedIds.length > 0) set({ fieldValues: values });
     return affectedIds;
+  },
+
+  /* ---------------- topic chat ---------------- */
+
+  setActiveEditor(editor) {
+    set({ activeEditor: editor });
+  },
+
+  sendTopicMessage(topicId, promptText, model) {
+    const trimmed = promptText.trim();
+    if (trimmed === '') return;
+    const state = get();
+    const topic = state.topics[topicId];
+    if (!topic) return;
+    const now = new Date().toISOString();
+
+    const userMessage: ChatMessage = {
+      id: `msg-${newId()}`,
+      scopeType: 'topic',
+      scopeId: topicId,
+      role: 'user',
+      contentType: 'text',
+      content: trimmed,
+      createdAt: now,
+    };
+    const assistantMessage: ChatMessage = {
+      id: `msg-${newId()}`,
+      scopeType: 'topic',
+      scopeId: topicId,
+      role: 'assistant',
+      contentType: 'text',
+      content: '',
+      provenance: { model, createdAt: now },
+      createdAt: now,
+    };
+
+    const historyBefore = topic.messageIds
+      .map((id) => state.messages[id])
+      .filter((m): m is ChatMessage => m !== undefined);
+    const turns = buildTopicChatTurns(historyBefore, trimmed);
+
+    set((s) => ({
+      messages: { ...s.messages, [userMessage.id]: userMessage, [assistantMessage.id]: assistantMessage },
+      topics: {
+        ...s.topics,
+        [topicId]: { ...topic, messageIds: [...topic.messageIds, userMessage.id, assistantMessage.id] },
+      },
+    }));
+
+    void streamIntoMessage(topicId, assistantMessage.id, model, turns);
+  },
+
+  regenerateTopicMessage(assistantMessageId) {
+    const state = get();
+    const assistantMessage = state.messages[assistantMessageId];
+    if (!assistantMessage || assistantMessage.role !== 'assistant') return;
+    const topic = state.topics[assistantMessage.scopeId];
+    if (!topic) return;
+
+    const index = topic.messageIds.indexOf(assistantMessageId);
+    if (index <= 0) return; // no preceding turn to replay
+    const priorUserId = topic.messageIds[index - 1];
+    const priorUser = state.messages[priorUserId];
+    if (!priorUser || priorUser.role !== 'user' || typeof priorUser.content !== 'string') return;
+
+    // Everything before the prompt being replayed — the prompt itself is
+    // passed separately as `nextPrompt` so it isn't duplicated in history.
+    const historyBeforePrompt = topic.messageIds
+      .slice(0, index - 1)
+      .map((id) => state.messages[id])
+      .filter((m): m is ChatMessage => m !== undefined);
+    const turns = buildTopicChatTurns(historyBeforePrompt, priorUser.content);
+
+    // Clear the old answer immediately so the UI reads as regenerating, not stuck.
+    set((s) => ({
+      messages: { ...s.messages, [assistantMessageId]: { ...assistantMessage, content: '' } },
+    }));
+
+    void streamIntoMessage(topic.id, assistantMessageId, modelFromProvenance(assistantMessage.provenance), turns);
+  },
+
+  cancelTopicMessage(assistantMessageId) {
+    chatControllers.get(assistantMessageId)?.abort();
+    chatControllers.delete(assistantMessageId);
+    set((s) => {
+      const message = s.messages[assistantMessageId];
+      const partial = s.chatStreamState[assistantMessageId]?.text ?? '';
+      if (!message) return s;
+      // A user-cancelled partial reply is a valid (if short) answer, not an
+      // error — the text that streamed before Stop stays as the message.
+      return {
+        messages: { ...s.messages, [assistantMessageId]: { ...message, content: partial } },
+        chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'done', text: partial } },
+      };
+    });
+  },
+
+  insertTopicMessageIntoDocument(messageId) {
+    const state = get();
+    const message = state.messages[messageId];
+    const editor = state.activeEditor;
+    if (!message || !editor || editor.isDestroyed) return;
+    if (message.contentType !== 'text' || typeof message.content !== 'string') return;
+    const text = message.content.trim();
+    if (text === '') return;
+    // Plain "insert as editable copy" (§16); one paragraph per blank-line-separated block.
+    const paragraphs = text.split(/\n{2,}/).map((block) => ({
+      type: 'paragraph',
+      content: block.trim() === '' ? [] : [{ type: 'text', text: block.replace(/\s+/g, ' ').trim() }],
+    }));
+    editor.chain().focus().insertContent(paragraphs).run();
   },
 
   /* ---------------- legacy ---------------- */

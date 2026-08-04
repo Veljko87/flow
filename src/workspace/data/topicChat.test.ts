@@ -1,0 +1,93 @@
+import { describe, expect, it } from 'vitest';
+import { buildTopicChatSystemPrompt, buildTopicChatTurns } from './topicChat';
+import type { ChatMessage, Topic } from '../schema';
+
+function topic(over: Partial<Topic> = {}): Topic {
+  return {
+    id: 'topic-1',
+    projectId: 'p1',
+    documentIds: ['doc-1'],
+    name: 'Опис локације',
+    instructions: '',
+    localKnowledgeSourceIds: [],
+    messageIds: [],
+    order: 0,
+    shared: false,
+    ...over,
+  };
+}
+
+describe('buildTopicChatSystemPrompt', () => {
+  it('includes topic instructions when set', () => {
+    const prompt = buildTopicChatSystemPrompt(topic({ instructions: 'Пиши на српском.' }), {
+      aiInstructions: '',
+      aiInstructionsEnabled: false,
+    });
+    expect(prompt).toContain('Пиши на српском.');
+    expect(prompt).toContain('Опис локације');
+  });
+
+  it('injects project AI instructions only when enabled', () => {
+    const disabled = buildTopicChatSystemPrompt(topic(), {
+      aiInstructions: 'Use metric units only.',
+      aiInstructionsEnabled: false,
+    });
+    expect(disabled).not.toContain('Use metric units only.');
+
+    const enabled = buildTopicChatSystemPrompt(topic(), {
+      aiInstructions: 'Use metric units only.',
+      aiInstructionsEnabled: true,
+    });
+    expect(enabled).toContain('Use metric units only.');
+  });
+
+  it('omits blank instruction sections rather than emitting empty headers', () => {
+    const prompt = buildTopicChatSystemPrompt(topic({ instructions: '' }), {
+      aiInstructions: '   ',
+      aiInstructionsEnabled: true,
+    });
+    expect(prompt).not.toContain('Project instructions:');
+    expect(prompt).not.toContain('Topic instructions');
+  });
+});
+
+describe('buildTopicChatTurns', () => {
+  const msg = (over: Partial<ChatMessage>): ChatMessage => ({
+    id: 'm1',
+    scopeType: 'topic',
+    scopeId: 'topic-1',
+    role: 'user',
+    contentType: 'text',
+    content: 'hi',
+    createdAt: '2026-01-01T00:00:00Z',
+    ...over,
+  });
+
+  it('replays prior text turns in order, then appends the new prompt', () => {
+    const history = [msg({ role: 'user', content: 'first' }), msg({ id: 'm2', role: 'assistant', content: 'reply' })];
+    const turns = buildTopicChatTurns(history, 'second');
+    expect(turns).toEqual([
+      { role: 'user', content: 'first' },
+      { role: 'assistant', content: 'reply' },
+      { role: 'user', content: 'second' },
+    ]);
+  });
+
+  it('skips non-text messages (tables, proposals, errors) and a system role', () => {
+    const history = [
+      msg({ contentType: 'table', content: { rows: [] } }),
+      msg({ id: 'm2', contentType: 'proposal', content: 'x' }),
+      msg({ id: 'm3', role: 'system', content: 'ignored' }),
+      msg({ id: 'm4', role: 'assistant', content: 'kept' }),
+    ];
+    expect(buildTopicChatTurns(history, 'next')).toEqual([
+      { role: 'assistant', content: 'kept' },
+      { role: 'user', content: 'next' },
+    ]);
+  });
+
+  it('skips a blank text message rather than sending an empty turn', () => {
+    const history = [msg({ content: '   ' })];
+    expect(buildTopicChatTurns(history, 'next')).toEqual([{ role: 'user', content: 'next' }]);
+  });
+});

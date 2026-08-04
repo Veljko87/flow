@@ -201,8 +201,18 @@ function CenterWorkspace() {
   const documents = useWorkspaceStore((s) => s.documents);
   const doc: FlowDocument | undefined = project ? documents[project.activeDocumentId] : undefined;
   const [editor, setEditor] = useState<Editor | null>(null);
+  const setActiveEditor = useWorkspaceStore((s) => s.setActiveEditor);
 
-  const onEditorReady = useCallback((next: Editor | null) => setEditor(next), []);
+  const onEditorReady = useCallback(
+    (next: Editor | null) => {
+      setEditor(next);
+      // Topic Chat's "insert as editable copy" (§16) needs the live instance,
+      // and it lives outside this component's tree — the store is the shared
+      // seam, same as everything else two panels need to agree on.
+      setActiveEditor(next);
+    },
+    [setActiveEditor],
+  );
   const onPrintPreview = useCallback(() => {
     if (editor && doc) printDocument(editor, doc.settings, doc.name);
   }, [editor, doc]);

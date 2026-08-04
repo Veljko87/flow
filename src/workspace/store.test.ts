@@ -229,6 +229,17 @@ describe('topics', () => {
     expect(store().topics[topicId].shared).toBe(false);
   });
 
+  it('sets and clears topic instructions, which ground Topic Chat', () => {
+    const docId = project().activeDocumentId;
+    const topicId = store().addTopic(docId, 'Опис локације');
+    store().setTopicInstructions(topicId, 'Пиши формално, на српском.');
+    expect(store().topics[topicId].instructions).toBe('Пиши формално, на српском.');
+
+    // Unlike rename, clearing instructions back to empty is a valid state.
+    store().setTopicInstructions(topicId, '');
+    expect(store().topics[topicId].instructions).toBe('');
+  });
+
   it('reordering topics does not disturb document order', () => {
     const phaseId = project().activePhaseId;
     const docId = project().activeDocumentId;

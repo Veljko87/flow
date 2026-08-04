@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Maximize2, Minimize2, MessageSquare, Plus } 
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import { RIGHT_TABS } from '../schema';
 import type { FlowDocument, Phase, Topic } from '../schema';
+import { TopicChatView } from './TopicChatView';
 
 /**
  * Right panel — exactly three tabs (§15): TOPIC | TOPICS | NOMINAL DATA.
@@ -287,8 +288,9 @@ function TopicsExpanded() {
 /* ------------------------------------------------------------------ */
 
 function TopicView() {
-  const { topics, activeTopicId, setRightTab } = useWorkspaceStore();
+  const { topics, activeTopicId, setRightTab, setTopicInstructions } = useWorkspaceStore();
   const topic = activeTopicId ? topics[activeTopicId] : undefined;
+  const [instructionsOpen, setInstructionsOpen] = useState(false);
 
   if (!topic) {
     return (
@@ -303,15 +305,31 @@ function TopicView() {
   }
 
   return (
-    <div className="flex flex-col gap-2 p-2">
-      <div className="text-[12px] font-medium text-ink">{topic.name}</div>
-      <div className="label">Instructions</div>
-      <p className="text-[11px] text-ink-2">
-        {topic.instructions.trim() === '' ? '—' : topic.instructions}
-      </p>
-      <Pending icon={<MessageSquare size={13} />}>
-        Topic Chat, generated responses, and structured tables arrive in Task D.
-      </Pending>
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="shrink-0 border-b border-(--border-subtle) p-2">
+        <div className="flex items-center gap-1.5">
+          <span className="min-w-0 flex-1 truncate text-[12px] font-medium text-ink">{topic.name}</span>
+          <button
+            className="icon-btn !p-0.5"
+            title={instructionsOpen ? 'Hide instructions' : 'Edit instructions'}
+            aria-pressed={instructionsOpen}
+            onClick={() => setInstructionsOpen((o) => !o)}
+          >
+            {instructionsOpen ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+          </button>
+        </div>
+        {instructionsOpen && (
+          <textarea
+            className="field mt-1.5 min-h-[54px] w-full resize-y !text-[11px]"
+            placeholder="Ground this Topic's chat — style, scope, what to focus on…"
+            value={topic.instructions}
+            onChange={(e) => setTopicInstructions(topic.id, e.target.value)}
+          />
+        )}
+      </div>
+      <div className="min-h-0 flex-1">
+        <TopicChatView topic={topic} />
+      </div>
     </div>
   );
 }

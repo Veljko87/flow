@@ -143,10 +143,29 @@ const MOCK_TEXT =
   'Објекат је пројектован у складу са важећим прописима и правилима струке. ' +
   '[MOCK одговор — поставите ANTHROPIC_API_KEY у server/.env за праве позиве.]';
 
+type ClaudeTurn = { role: 'user' | 'assistant'; content: string };
+
+/** Validates a client-supplied `messages` array; `null` means "not usable, fall back to `prompt`". */
+function parseTurns(raw: unknown): ClaudeTurn[] | null {
+  if (!Array.isArray(raw)) return null;
+  const turns: ClaudeTurn[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'object' || item === null) return null;
+    const { role, content } = item as { role?: unknown; content?: unknown };
+    if ((role !== 'user' && role !== 'assistant') || typeof content !== 'string') return null;
+    turns.push({ role, content });
+  }
+  return turns;
+}
+
 /**
  * Streaming Claude proxy. NDJSON out: {"text": "…"} per delta, then
  * {"done": true} — or {"error": "…"} at any point. Client abort cancels
  * the upstream stream.
+ *
+ * Accepts either a single-shot `prompt` (Phase 1 Instruction/Translator
+ * nodes) or a multi-turn `messages` array (Topic Chat and friends, Phase 2A).
+ * `system` applies either way.
  */
 app.post('/api/claude', async (req, res) => {
   const body = (req.body ?? {}) as {
@@ -155,19 +174,28 @@ app.post('/api/claude', async (req, res) => {
     maxTokens?: unknown;
     system?: unknown;
     prompt?: unknown;
+    messages?: unknown;
   };
   const model = String(body.model ?? '');
-  const prompt = String(body.prompt ?? '');
   const system = typeof body.system === 'string' ? body.system : undefined;
   const temperature = typeof body.temperature === 'number' ? body.temperature : undefined;
   const maxTokens = Math.min(Math.max(Number(body.maxTokens) || 1024, 16), 64000);
+
+  const turnsFromMessages = parseTurns(body.messages);
+  const prompt = String(body.prompt ?? '');
+  const turns: ClaudeTurn[] =
+    turnsFromMessages ?? (prompt.trim() !== '' ? [{ role: 'user', content: prompt }] : []);
 
   if (!LLM_MODELS.has(model)) {
     res.status(400).json({ error: `Unknown model "${model}".` });
     return;
   }
-  if (prompt.trim() === '') {
+  if (turns.length === 0) {
     res.status(400).json({ error: 'Empty prompt.' });
+    return;
+  }
+  if (turns[turns.length - 1].role !== 'user') {
+    res.status(400).json({ error: 'The last message must be from the user.' });
     return;
   }
 
@@ -195,7 +223,7 @@ app.post('/api/claude', async (req, res) => {
       max_tokens: maxTokens,
       ...(system !== undefined ? { system } : {}),
       ...(temperature !== undefined && TEMPERATURE_MODELS.has(model) ? { temperature } : {}),
-      messages: [{ role: 'user', content: prompt }],
+      messages: turns,
     });
     req.on('close', () => stream.controller.abort());
 
