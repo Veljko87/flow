@@ -279,10 +279,25 @@ export const scopedFieldValueSchema = z.looseObject({
 });
 export type ScopedFieldValue = z.infer<typeof scopedFieldValueSchema>;
 
+/**
+ * Raised where a `ScopedFieldValue` reaches code with an empty `sourceHistory`
+ * — the schema's `.min(1)` should make this unreachable for anything that came
+ * through `scopedFieldValueSchema.parse`, so seeing it means a value was
+ * constructed by hand (a test fixture, a bypassed parse) rather than that the
+ * field is legitimately unsourced.
+ */
+export class EmptySourceHistoryError extends Error {
+  constructor(valueId: string) {
+    super(`ScopedFieldValue ${valueId} has an empty sourceHistory; every value must carry a source (AC 1).`);
+    this.name = 'EmptySourceHistoryError';
+  }
+}
+
 /** The source in force right now — the newest history entry. */
 export function currentSource(value: ScopedFieldValue): ValueSource {
-  // `.min(1)` on the schema makes this total for any parsed value.
-  return value.sourceHistory[value.sourceHistory.length - 1];
+  const latest = value.sourceHistory[value.sourceHistory.length - 1];
+  if (latest === undefined) throw new EmptySourceHistoryError(value.id);
+  return latest;
 }
 
 /** The first extraction record, if this value ever came from a document. */

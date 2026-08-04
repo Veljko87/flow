@@ -29,7 +29,7 @@ import {
   toResolveSources,
   traceField,
 } from './data/resolve';
-import { currentSource, originalExtraction, scopedFieldValueSchema } from './data/types';
+import { currentSource, EmptySourceHistoryError, originalExtraction, scopedFieldValueSchema } from './data/types';
 import type { FieldDefinition, ScopedFieldValue } from './data/types';
 import { resolveTemplate } from '../engine/template';
 import { useWorkspaceStore } from './useWorkspaceStore';
@@ -71,6 +71,18 @@ describe('initial status by source kind', () => {
       expect(value.sourceHistory).toHaveLength(1);
       expect(scopedFieldValueSchema.safeParse(value).success).toBe(true);
     }
+  });
+});
+
+/* ------------------------------------------------------------------ */
+/* AC 1 — a value is never left without a source                       */
+/* ------------------------------------------------------------------ */
+
+describe('sourceHistory invariant', () => {
+  it('rejects a hand-built ScopedFieldValue with an empty sourceHistory, and currentSource refuses to guess', () => {
+    const broken = { ...createManualValue(scope, { type: 'text', text: 'x' }, T0), sourceHistory: [] };
+    expect(scopedFieldValueSchema.safeParse(broken).success).toBe(false);
+    expect(() => currentSource(broken as ScopedFieldValue)).toThrow(EmptySourceHistoryError);
   });
 });
 
@@ -359,18 +371,18 @@ describe('resolver integration', () => {
   });
 
   it('renders real Cyrillic placeholders end to end through the Phase 1 resolver', () => {
-    const result = resolveTemplate(
+    const segments = resolveTemplate(
       '{{МЕТА:Град}}, {{МЕТА:Име улице}}',
       toResolveSources(effective()),
     );
-    const text = result.segments.map((s) => (s.kind === 'text' ? s.text : '')).join('');
+    const text = segments.map((s) => (s.kind === 'text' ? s.text : '')).join('');
     expect(text).toBe('Београд, Кнеза Милоша');
   });
 
   it('leaves an unresolved field out so it renders a NOT FOUND chip, never empty', () => {
     // `Напомена` has a definition but no value anywhere in the chain.
-    const result = resolveTemplate('[{{Напомена}}]', toResolveSources(effective()));
-    const missing = result.segments.filter((s) => s.kind === 'missing');
+    const segments = resolveTemplate('[{{Напомена}}]', toResolveSources(effective()));
+    const missing = segments.filter((s) => s.kind === 'missing');
     expect(missing).toHaveLength(1);
     expect(missing[0]).toMatchObject({ key: 'Напомена' });
   });

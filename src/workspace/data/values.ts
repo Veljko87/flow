@@ -1,4 +1,4 @@
-import { LOCAL_USER_ID, UNAPPROVED } from './types';
+import { currentSource, LOCAL_USER_ID, UNAPPROVED } from './types';
 import type {
   Approval,
   FieldValue,
@@ -223,7 +223,7 @@ export function markValuesStaleForAsset(
 
   for (const [id, value] of Object.entries(values)) {
     if (!isSourcedFromAsset(value, assetId)) continue;
-    const latest = value.sourceHistory[value.sourceHistory.length - 1];
+    const latest = currentSource(value);
     if (latest.kind !== 'ai_extraction') continue;
     if (value.status === 'stale') continue;
     next[id] = { ...value, status: 'stale', approval: { ...UNAPPROVED }, updatedAt: now };
@@ -251,7 +251,7 @@ export function invalidateDependents(
   const affectedIds: string[] = [];
 
   for (const [id, value] of Object.entries(values)) {
-    const latest = value.sourceHistory[value.sourceHistory.length - 1];
+    const latest = currentSource(value);
     if (latest.kind !== 'computed') continue;
     if (!latest.inputFieldIds.some((fieldId) => changed.has(fieldId))) continue;
     if (value.status === 'needs_review') continue;
@@ -268,7 +268,7 @@ export function invalidateDependents(
 
 /** AI-extracted and not yet checked by a person — the §3.4 headline number. */
 export function isUnverifiedExtraction(value: ScopedFieldValue): boolean {
-  const latest = value.sourceHistory[value.sourceHistory.length - 1];
+  const latest = currentSource(value);
   return latest.kind === 'ai_extraction' && value.status !== 'verified';
 }
 
