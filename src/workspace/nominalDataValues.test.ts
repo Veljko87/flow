@@ -536,6 +536,19 @@ describe('workspace store field definition actions', () => {
     expect(definition).toMatchObject({ key: 'Град', sectionKey: 'project', scopeType: 'project', valueType: 'text' });
   });
 
+  it('creates a deadline-marked date field (§3.3)', () => {
+    const store = useWorkspaceStore.getState();
+    const id = store.addFieldDefinition({
+      key: 'Рок важења локацијских услова',
+      sectionKey: 'project',
+      valueType: 'date',
+      isDeadline: true,
+      deadlineKind: 'locational-conditions',
+    });
+    const definition = useWorkspaceStore.getState().fieldDefinitions[id];
+    expect(definition).toMatchObject({ valueType: 'date', isDeadline: true, deadlineKind: 'locational-conditions' });
+  });
+
   it('rejects a duplicate key within the same scope type', () => {
     const store = useWorkspaceStore.getState();
     store.addFieldDefinition({ key: 'Град', sectionKey: 'project' });

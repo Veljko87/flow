@@ -148,7 +148,22 @@ function SectionGroup({
               window.alert(`"${typeRaw}" isn't a value type. Use one of: ${FIELD_VALUE_TYPES.join(', ')}.`);
               return;
             }
-            const id = addFieldDefinition({ key, sectionKey, valueType });
+            // Deadlines (§3.3) only make sense on a date field — asking for a
+            // kind at all is the opt-in; leaving it blank means "not a deadline".
+            let deadlineKind: string | undefined;
+            if (valueType === 'date') {
+              const kindRaw = window.prompt(
+                'Deadline kind (e.g. permit, licence) — leave blank if this date isn\'t a deadline:',
+              );
+              if (kindRaw !== null && kindRaw.trim() !== '') deadlineKind = kindRaw.trim();
+            }
+            const id = addFieldDefinition({
+              key,
+              sectionKey,
+              valueType,
+              isDeadline: deadlineKind !== undefined,
+              deadlineKind,
+            });
             if (id === '') window.alert(`A field named "${key.trim()}" already exists at this scope.`);
           }}
         >

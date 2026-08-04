@@ -10,6 +10,8 @@ import {
   exportBlockerSummary,
 } from '../data/dashboard';
 import type { CompletenessMetrics, DataViewFilter } from '../data/dashboard';
+import { computeDeadlines, groupDeadlinesByBucket } from '../data/deadlines';
+import type { Deadline } from '../data/deadlines';
 import type { FieldDefinition } from '../data/types';
 import { VALUE_SOURCE_KINDS } from '../data/types';
 
@@ -19,9 +21,6 @@ import { VALUE_SOURCE_KINDS } from '../data/types';
  * count here hands a `DataViewFilter` back to the caller, which applies it to
  * the DATA sheet and (for a phase-scoped count) switches the active phase,
  * satisfying AC 5 ("every count links to a correctly filtered DATA view").
- *
- * §3.3 deadlines are commit 7; this view covers completeness, missing data,
- * source breakdown, and export readiness.
  */
 export function DataOverview({
   onNavigate,
@@ -34,6 +33,7 @@ export function DataOverview({
   const phasesMap = useWorkspaceStore((s) => s.phases);
   const definitionsMap = useWorkspaceStore((s) => s.fieldDefinitions);
   const fieldValues = useWorkspaceStore((s) => s.fieldValues);
+  const individualsMap = useWorkspaceStore((s) => s.individuals);
 
   if (!project) return null;
 
@@ -56,6 +56,10 @@ export function DataOverview({
   const missing = computeMissingRequiredFields(definitions, fieldValues, phases, baseChain);
   const sourceBreakdown = computeSourceBreakdown(fieldValues);
   const blockers = computeExportBlockers(definitionsMap, fieldValues, missing);
+  const individuals = Object.values(individualsMap).filter((i) => i.organizationId === project.organizationId);
+  const deadlineGroups = groupDeadlinesByBucket(
+    computeDeadlines(definitions, fieldValues, phases, baseChain, individuals, new Date()),
+  );
 
   const goTo = (filter: DataViewFilter, phaseId?: string) => {
     onNavigate(filter, phaseId);
@@ -166,6 +170,16 @@ export function DataOverview({
             </div>
           </section>
 
+          {/* §3.3 Deadlines */}
+          <section>
+            <h2 className="label mb-2">Deadlines</h2>
+            <div className="flex flex-col gap-2">
+              <DeadlineGroup title="Overdue" items={deadlineGroups.overdue} danger onNavigate={goTo} />
+              <DeadlineGroup title="Due within 30 days" items={deadlineGroups.due_soon} danger onNavigate={goTo} />
+              <DeadlineGroup title="Upcoming" items={deadlineGroups.upcoming} onNavigate={goTo} />
+            </div>
+          </section>
+
           {/* §3.4 Source breakdown */}
           <section>
             <h2 className="label mb-2">Source breakdown</h2>
@@ -239,6 +253,81 @@ function CompletenessCell({
           </button>
         )}
       </div>
+    </div>
+  );
+}
+
+function deadlineKey(deadline: Deadline): string {
+  return deadline.kind === 'field'
+    ? `field:${deadline.definition.id}:${deadline.phaseId ?? ''}`
+    : `individual:${deadline.individual.id}`;
+}
+
+function deadlineLabel(deadline: Deadline): string {
+  if (deadline.kind === 'field') {
+    return deadline.phaseName !== undefined
+      ? `${fieldLabel(deadline.definition)} · ${deadline.phaseName}`
+      : fieldLabel(deadline.definition);
+  }
+  return `${deadline.individual.fullName} · ${deadline.deadlineKind}`;
+}
+
+function formatDaysRemaining(days: number): string {
+  if (days < 0) return `${Math.abs(days)} day${Math.abs(days) === 1 ? '' : 's'} overdue`;
+  if (days === 0) return 'due today';
+  return `in ${days} day${days === 1 ? '' : 's'}`;
+}
+
+/**
+ * Overdue and due-soon are the only red elements the deadlines list shows
+ * (brief §3.3) — a deliberately different rule from the conflicted/stale
+ * badges elsewhere, which is why this isn't reusing StatusBadge.
+ */
+function DeadlineGroup({
+  title,
+  items,
+  danger = false,
+  onNavigate,
+}: {
+  title: string;
+  items: readonly Deadline[];
+  danger?: boolean;
+  onNavigate: (filter: DataViewFilter, phaseId?: string) => void;
+}) {
+  return (
+    <div className="panel overflow-hidden">
+      <div className="flex items-center justify-between border-b border-(--border-subtle) px-2.5 py-1.5">
+        <span className="label">{title}</span>
+        <span className={`font-mono text-[10px] ${danger && items.length > 0 ? 'text-(--danger)' : 'text-ink-3'}`}>
+          {items.length}
+        </span>
+      </div>
+      {items.length === 0 ? (
+        <p className="p-2.5 text-[11px] text-ink-3">None.</p>
+      ) : (
+        <div className="flex flex-col divide-y divide-(--border-subtle)">
+          {items.map((deadline) => (
+            <div key={deadlineKey(deadline)} className="row !cursor-default justify-between">
+              <span className="min-w-0 flex-1 truncate">{deadlineLabel(deadline)}</span>
+              <span className={`shrink-0 font-mono text-[10px] ${danger ? 'text-(--danger)' : 'text-ink-3'}`}>
+                {deadline.date} · {formatDaysRemaining(deadline.daysRemaining)}
+              </span>
+              {deadline.kind === 'field' ? (
+                <button
+                  className="shrink-0 text-[10px] text-accent hover:text-(--accent-hover)"
+                  onClick={() => onNavigate({ label: fieldLabel(deadline.definition), fieldId: deadline.definition.id }, deadline.phaseId)}
+                >
+                  Go to field →
+                </button>
+              ) : (
+                <span className="shrink-0 text-[10px] text-ink-4" title="The Individual roster isn't built yet — this deadline has no DATA view to open">
+                  —
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }

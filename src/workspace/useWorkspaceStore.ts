@@ -90,6 +90,9 @@ type WorkspaceActions = {
     valueType?: FieldValueType;
     namespace?: string;
     required?: boolean;
+    /** §3.3 — only meaningful when valueType is 'date'. */
+    isDeadline?: boolean;
+    deadlineKind?: string;
   }) => string;
   renameFieldDefinitionKey: (fieldId: string, key: string) => void;
   /** Removes the definition and every value recorded against it. */
@@ -727,6 +730,8 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       required: input.required ?? false,
       namespace: input.namespace,
       ruleIds: [],
+      isDeadline: input.isDeadline,
+      deadlineKind: input.deadlineKind,
     };
     set((s) => ({ fieldDefinitions: { ...s.fieldDefinitions, [definition.id]: definition } }));
     return definition.id;
