@@ -16,6 +16,21 @@ import type {
 } from './schema';
 import { migrateFromPhase1, parseWorkspace, PHASE_1_STORAGE_KEY } from './migrate';
 import { needsMigration, runMigrations } from './migrations';
+import {
+  approveValue,
+  confirmValue,
+  correctValue,
+  createExtractedValue,
+  createManualValue,
+  invalidateDependents,
+  markValuesStaleForAsset,
+  revokeApproval,
+} from './data/values';
+import type { FieldValue, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
+
+type ExtractionSource = Omit<Extract<ValueSource, { kind: 'ai_extraction' }>, 'kind'>;
+/** Which organization / project / phase / document a value is being authored at. */
+type ValueScope = { scopeType: ScopeType; scopeId: string };
 
 export const WORKSPACE_STORAGE_KEY = 'fluxdoc-workspace';
 
@@ -65,6 +80,21 @@ type WorkspaceActions = {
   duplicateTopic: (topicId: string) => void;
   reorderTopic: (topicId: string, toIndex: number) => void;
   deleteTopic: (topicId: string) => void;
+
+  /* nominal data values (task brief §2) */
+  setFieldValue: (fieldId: string, scope: ValueScope, value: FieldValue) => void;
+  recordExtractedValue: (
+    fieldId: string,
+    scope: ValueScope,
+    value: FieldValue,
+    extraction: ExtractionSource,
+  ) => void;
+  /** §2.1 — verifies without approving; the extraction record is preserved. */
+  confirmFieldValue: (valueId: string) => void;
+  approveFieldValue: (valueId: string, note?: string) => void;
+  revokeFieldApproval: (valueId: string) => void;
+  /** AC 4 — every value extracted from this asset becomes `stale`. */
+  markAssetReplaced: (assetId: string) => string[];
 
   /* legacy */
   acknowledgeLegacyArchive: () => void;
@@ -164,6 +194,17 @@ function uniqueName(base: string, taken: string[]): string {
   let n = 2;
   while (taken.includes(`${base} ${n}`)) n += 1;
   return `${base} ${n}`;
+}
+
+/** The value authored for a field at exactly this scope — not an inherited one. */
+function findScopedValue(
+  values: Record<string, ScopedFieldValue>,
+  fieldId: string,
+  scope: { scopeType: ScopedFieldValue['scopeType']; scopeId: string },
+): ScopedFieldValue | undefined {
+  return Object.values(values).find(
+    (v) => v.fieldId === fieldId && v.scopeType === scope.scopeType && v.scopeId === scope.scopeId,
+  );
 }
 
 function moveInArray<T>(items: T[], from: number, to: number): T[] {
@@ -628,6 +669,91 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
         activeTopicId: s.activeTopicId === topicId ? null : s.activeTopicId,
       };
     });
+  },
+
+  /* ---------------- nominal data values ---------------- */
+
+  setFieldValue(fieldId, scope, value) {
+    set((s) => {
+      const now = new Date().toISOString();
+      const existing = findScopedValue(s.fieldValues, fieldId, scope);
+
+      const updated: ScopedFieldValue = existing
+        ? correctValue(existing, value, now, s.localUser.id)
+        : createManualValue({ ...scope, fieldId }, value, now, s.localUser.id);
+
+      // §2: anything computed from this field has not been recomputed yet, so
+      // it goes back to needs_review rather than continuing to look settled.
+      const { values } = invalidateDependents(
+        { ...s.fieldValues, [updated.id]: updated },
+        [fieldId],
+        now,
+      );
+      return { fieldValues: values };
+    });
+  },
+
+  recordExtractedValue(fieldId, scope, value, extraction) {
+    set((s) => {
+      const now = new Date().toISOString();
+      const existing = findScopedValue(s.fieldValues, fieldId, scope);
+      const created = createExtractedValue({ ...scope, fieldId }, value, extraction, now);
+
+      // Re-extracting over an existing value keeps that value's identity and
+      // its history — the previous record must not be dropped (AC 3).
+      const updated: ScopedFieldValue = existing
+        ? {
+            ...existing,
+            value,
+            status: created.status,
+            approval: created.approval,
+            sourceHistory: [...existing.sourceHistory, created.sourceHistory[0]],
+            updatedAt: now,
+          }
+        : created;
+
+      const { values } = invalidateDependents(
+        { ...s.fieldValues, [updated.id]: updated },
+        [fieldId],
+        now,
+      );
+      return { fieldValues: values };
+    });
+  },
+
+  confirmFieldValue(valueId) {
+    set((s) => {
+      const value = s.fieldValues[valueId];
+      if (!value) return s;
+      const next = confirmValue(value, new Date().toISOString(), s.localUser.id);
+      return { fieldValues: { ...s.fieldValues, [valueId]: next } };
+    });
+  },
+
+  approveFieldValue(valueId, note) {
+    set((s) => {
+      const value = s.fieldValues[valueId];
+      if (!value) return s;
+      const next = approveValue(value, new Date().toISOString(), s.localUser.id, note);
+      return { fieldValues: { ...s.fieldValues, [valueId]: next } };
+    });
+  },
+
+  revokeFieldApproval(valueId) {
+    set((s) => {
+      const value = s.fieldValues[valueId];
+      if (!value) return s;
+      return {
+        fieldValues: { ...s.fieldValues, [valueId]: revokeApproval(value, new Date().toISOString()) },
+      };
+    });
+  },
+
+  markAssetReplaced(assetId) {
+    const now = new Date().toISOString();
+    const { values, affectedIds } = markValuesStaleForAsset(get().fieldValues, assetId, now);
+    if (affectedIds.length > 0) set({ fieldValues: values });
+    return affectedIds;
   },
 
   /* ---------------- legacy ---------------- */
