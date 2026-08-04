@@ -31,7 +31,7 @@ import {
   revokeApproval,
 } from './data/values';
 import type { Asset, FieldDefinition, FieldValue, FieldValueType, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
-import { resolveAllFields } from './data/resolve';
+import { resolveAllFields, scopeIdFor } from './data/resolve';
 import { streamClaude } from './data/claudeClient';
 import type { ClaudeTurn } from './data/claudeClient';
 import {
@@ -40,6 +40,8 @@ import {
   buildTopicChatTurns,
   parseTableResponse,
 } from './data/topicChat';
+import { buildNominalDataChatSystemPrompt, parseProposalResponse } from './data/nominalDataChat';
+import type { ProposalMessageContent } from './data/nominalDataChat';
 import type { KnowledgeContextSource, TableMessageContent, TopicChatOutputFormat } from './data/topicChat';
 
 type ExtractionSource = Omit<Extract<ValueSource, { kind: 'ai_extraction' }>, 'kind'>;
@@ -200,6 +202,20 @@ type WorkspaceActions = {
   /** Retries a 'webpage' source's fetch after it errored. */
   refetchKnowledgeSource: (id: string) => void;
   removeKnowledgeSource: (id: string) => void;
+
+  /* Nominal Data Chat (§19) — project-scoped, not tied to any Topic. */
+  sendNominalDataChatMessage: (
+    promptText: string,
+    model: string,
+    proposeMode?: boolean,
+    useGlobalKnowledge?: boolean,
+  ) => void;
+  regenerateNominalDataChatMessage: (assistantMessageId: string) => void;
+  /** Writes a proposal's value through the same manual-entry path as typing it in; a no-op if no field matches its key. */
+  applyDataProposal: (messageId: string, proposalIndex: number) => void;
+  rejectDataProposal: (messageId: string, proposalIndex: number) => void;
+  /** "Edit" before applying (§19). */
+  setDataProposalValue: (messageId: string, proposalIndex: number, value: string) => void;
 };
 
 /** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
@@ -388,6 +404,89 @@ function resolveGlobalKnowledgeContext(state: WorkspaceStore): string {
     .filter((s): s is KnowledgeSource => s !== undefined && s.enabled)
     .map((s) => ({ name: s.name, content: knowledgeSourceContent(s, state) }));
   return buildKnowledgeContextBlock(sources);
+}
+
+/* ------------------------------------------------------------------ */
+/* Nominal Data Chat streaming                                         */
+/* ------------------------------------------------------------------ */
+
+/** Nominal Data Chat is project-scoped, not tied to any Topic — its history lives under `scopeId: project.id`. */
+function nominalDataChatHistory(state: WorkspaceStore, projectId: string): ChatMessage[] {
+  return Object.values(state.messages)
+    .filter((m) => m.scopeType === 'nominal-data' && m.scopeId === projectId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+function proposeModeFromProvenance(provenance: unknown): boolean {
+  if (typeof provenance === 'object' && provenance !== null && 'proposeMode' in provenance) {
+    return (provenance as { proposeMode: unknown }).proposeMode === true;
+  }
+  return false;
+}
+
+/** Streams a Nominal Data Chat turn into an already-created assistant message, in place. */
+async function streamIntoNominalDataMessage(
+  assistantMessageId: string,
+  model: string,
+  turns: ClaudeTurn[],
+  proposeMode: boolean,
+  useGlobalKnowledge: boolean,
+): Promise<void> {
+  chatControllers.get(assistantMessageId)?.abort();
+  const controller = new AbortController();
+  chatControllers.set(assistantMessageId, controller);
+
+  const state = useWorkspaceStore.getState();
+  const project = state.projects[state.activeProjectId];
+  if (!project) return;
+
+  const snapshot = liveNominalDataSnapshot(state);
+  const knowledgeContext = useGlobalKnowledge ? resolveGlobalKnowledgeContext(state) : '';
+  const system = buildNominalDataChatSystemPrompt(project, snapshot, knowledgeContext, proposeMode);
+
+  useWorkspaceStore.setState((s) => ({
+    chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'pending', text: '' } },
+  }));
+
+  try {
+    const text = await streamClaude(
+      { model, maxTokens: 2048, system, messages: turns },
+      {
+        onText: (accumulated) => {
+          useWorkspaceStore.setState((s) => ({
+            chatStreamState: {
+              ...s.chatStreamState,
+              [assistantMessageId]: { status: 'streaming', text: accumulated },
+            },
+          }));
+        },
+      },
+      controller.signal,
+    );
+    useWorkspaceStore.setState((s) => {
+      const message = s.messages[assistantMessageId];
+      if (!message) return s;
+      // A propose-mode request that didn't parse falls back to raw text —
+      // never fails silently (mirrors the table-response fallback).
+      const proposal = proposeMode ? parseProposalResponse(text) : null;
+      const updated: ChatMessage =
+        proposal !== null
+          ? { ...message, contentType: 'proposal', content: proposal }
+          : { ...message, contentType: 'text', content: text };
+      return {
+        messages: { ...s.messages, [assistantMessageId]: updated },
+        chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'done', text } },
+      };
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return; // cancelled — see cancelTopicMessage
+    const message = err instanceof Error ? err.message : 'Claude request failed.';
+    useWorkspaceStore.setState((s) => ({
+      chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'error', text: '', error: message } },
+    }));
+  } finally {
+    chatControllers.delete(assistantMessageId);
+  }
 }
 
 /** One paragraph per blank-line-separated block. */
@@ -1512,6 +1611,128 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
         }
       }
       return { knowledgeSources, projects, topics };
+    });
+  },
+
+  /* ---------------- Nominal Data Chat ---------------- */
+
+  sendNominalDataChatMessage(promptText, model, proposeMode = false, useGlobalKnowledge = false) {
+    const trimmed = promptText.trim();
+    if (trimmed === '') return;
+    const state = get();
+    const project = state.projects[state.activeProjectId];
+    if (!project) return;
+    const now = new Date().toISOString();
+
+    const userMessage: ChatMessage = {
+      id: `msg-${newId()}`,
+      scopeType: 'nominal-data',
+      scopeId: project.id,
+      role: 'user',
+      contentType: 'text',
+      content: trimmed,
+      createdAt: now,
+    };
+    const assistantMessage: ChatMessage = {
+      id: `msg-${newId()}`,
+      scopeType: 'nominal-data',
+      scopeId: project.id,
+      role: 'assistant',
+      contentType: 'text',
+      content: '',
+      provenance: { model, createdAt: now, proposeMode, useGlobalKnowledge },
+      createdAt: now,
+    };
+
+    const history = nominalDataChatHistory(state, project.id);
+    const turns = buildTopicChatTurns(history, trimmed);
+
+    set((s) => ({
+      messages: { ...s.messages, [userMessage.id]: userMessage, [assistantMessage.id]: assistantMessage },
+    }));
+
+    void streamIntoNominalDataMessage(assistantMessage.id, model, turns, proposeMode, useGlobalKnowledge);
+  },
+
+  regenerateNominalDataChatMessage(assistantMessageId) {
+    const state = get();
+    const assistantMessage = state.messages[assistantMessageId];
+    if (!assistantMessage || assistantMessage.role !== 'assistant' || assistantMessage.scopeType !== 'nominal-data') return;
+
+    const fullHistory = nominalDataChatHistory(state, assistantMessage.scopeId);
+    const index = fullHistory.findIndex((m) => m.id === assistantMessageId);
+    if (index <= 0) return;
+    const priorUser = fullHistory[index - 1];
+    if (priorUser.role !== 'user' || typeof priorUser.content !== 'string') return;
+
+    const turns = buildTopicChatTurns(fullHistory.slice(0, index - 1), priorUser.content);
+
+    set((s) => ({
+      messages: { ...s.messages, [assistantMessageId]: { ...assistantMessage, contentType: 'text', content: '' } },
+    }));
+
+    void streamIntoNominalDataMessage(
+      assistantMessageId,
+      modelFromProvenance(assistantMessage.provenance),
+      turns,
+      proposeModeFromProvenance(assistantMessage.provenance),
+      useGlobalKnowledgeFromProvenance(assistantMessage.provenance),
+    );
+  },
+
+  applyDataProposal(messageId, proposalIndex) {
+    const state = get();
+    const message = state.messages[messageId];
+    if (!message || message.contentType !== 'proposal') return;
+    const content = message.content as ProposalMessageContent;
+    const proposal = content.proposals[proposalIndex];
+    if (!proposal || proposal.applied || proposal.rejected) return;
+
+    const project = state.projects[state.activeProjectId];
+    if (!project) return;
+    // Matched against the exact key the model was given in its own context
+    // (the live snapshot) — a proposal for a field that doesn't exist stays
+    // un-appliable rather than silently inventing a new one.
+    const definition = Object.values(state.fieldDefinitions).find((d) => d.key === proposal.key);
+    if (!definition) return;
+
+    const chain = {
+      organizationId: project.organizationId,
+      projectId: project.id,
+      phaseId: project.activePhaseId,
+      documentId: project.activeDocumentId,
+    };
+    const scopeId = scopeIdFor(chain, definition.scopeType);
+    if (scopeId === undefined) return;
+
+    get().setFieldValue(definition.id, { scopeType: definition.scopeType, scopeId }, { type: 'text', text: proposal.proposedValue });
+
+    set((s) => {
+      const msg = s.messages[messageId];
+      if (!msg || msg.contentType !== 'proposal') return s;
+      const c = msg.content as ProposalMessageContent;
+      const proposals = c.proposals.map((p, i) => (i === proposalIndex ? { ...p, applied: true } : p));
+      return { messages: { ...s.messages, [messageId]: { ...msg, content: { proposals } } } };
+    });
+  },
+
+  rejectDataProposal(messageId, proposalIndex) {
+    set((s) => {
+      const msg = s.messages[messageId];
+      if (!msg || msg.contentType !== 'proposal') return s;
+      const c = msg.content as ProposalMessageContent;
+      const proposals = c.proposals.map((p, i) => (i === proposalIndex ? { ...p, rejected: true } : p));
+      return { messages: { ...s.messages, [messageId]: { ...msg, content: { proposals } } } };
+    });
+  },
+
+  setDataProposalValue(messageId, proposalIndex, value) {
+    set((s) => {
+      const msg = s.messages[messageId];
+      if (!msg || msg.contentType !== 'proposal') return s;
+      const c = msg.content as ProposalMessageContent;
+      const proposals = c.proposals.map((p, i) => (i === proposalIndex ? { ...p, proposedValue: value } : p));
+      return { messages: { ...s.messages, [messageId]: { ...msg, content: { proposals } } } };
     });
   },
 

@@ -3,6 +3,7 @@ import { ChevronDown, ChevronRight, Maximize2, Minimize2, MessageSquare, Plus } 
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import { RIGHT_TABS } from '../schema';
 import type { FlowDocument, Phase, Topic } from '../schema';
+import { NominalDataChatView } from './NominalDataChatView';
 import { TopicChatView } from './TopicChatView';
 
 /**
@@ -334,14 +335,36 @@ function TopicView() {
   );
 }
 
+/** NOMINAL DATA right-side view (§18/§20) — AI-assisted, with a Chat | Agent mode switch. */
 function NominalDataView() {
+  const [mode, setMode] = useState<'chat' | 'agent'>('chat');
   return (
-    <div className="flex flex-col gap-2 p-2">
-      <div className="label">Nominal Data intelligence</div>
-      <Pending icon={<MessageSquare size={13} />}>
-        Nominal Data Chat and Agent mode arrive in Task E. The left panel is the
-        primary editing surface and is built in Task C.
-      </Pending>
+    <div className="flex h-full flex-col overflow-hidden">
+      <div className="flex shrink-0 items-center gap-1 border-b border-(--border-subtle) px-2 py-1.5">
+        {(['chat', 'agent'] as const).map((m) => (
+          <button
+            key={m}
+            className={`rounded px-2 py-1 text-[10px] capitalize ${
+              mode === m ? 'bg-(--selection-background) text-ink' : 'text-ink-3 hover:text-ink-2'
+            }`}
+            aria-pressed={mode === m}
+            onClick={() => setMode(m)}
+          >
+            {m}
+          </button>
+        ))}
+      </div>
+      <div className="min-h-0 flex-1">
+        {mode === 'chat' ? (
+          <NominalDataChatView />
+        ) : (
+          <div className="p-2">
+            <Pending icon={<MessageSquare size={13} />}>
+              Agent mode (scope, plan, structured operations, diff, approval, undo) is a follow-up.
+            </Pending>
+          </div>
+        )}
+      </div>
     </div>
   );
 }
