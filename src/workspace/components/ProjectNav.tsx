@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, FileText, Plus, Search, Sparkles } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
+import { ProjectAiInstructionsDialog } from './ProjectAiInstructionsDialog';
 import type { FlowDocument, Phase } from '../schema';
 
 /**
@@ -21,6 +22,7 @@ export function ProjectNav() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
+  const [aiInstructionsOpen, setAiInstructionsOpen] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
 
   // Shift+wheel → horizontal scroll across the phase/document strip (§5).
@@ -89,8 +91,7 @@ export function ProjectNav() {
               </MenuItem>
               <MenuItem
                 onClick={() => {
-                  // Task E owns the editor; the entry point exists from Task A (§6).
-                  window.alert('Project AI Instructions arrive in Task E.');
+                  setAiInstructionsOpen(true);
                   setMenuOpen(false);
                 }}
               >
@@ -98,6 +99,10 @@ export function ProjectNav() {
               </MenuItem>
             </div>
           </>
+        )}
+
+        {aiInstructionsOpen && (
+          <ProjectAiInstructionsDialog onClose={() => setAiInstructionsOpen(false)} />
         )}
       </div>
 

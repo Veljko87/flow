@@ -68,6 +68,12 @@ type WorkspaceActions = {
 
   /* project */
   renameProject: (name: string) => void;
+  /** Persists the text, stamps the save time, and stashes the prior value (§6 "preserve previous value"). */
+  setProjectAiInstructions: (text: string) => void;
+  /** Enable/disable without deleting (§6) — the text survives being switched off. */
+  setProjectAiInstructionsEnabled: (enabled: boolean) => void;
+  /** Swaps current/previous, so restoring is itself reversible. */
+  restorePreviousProjectAiInstructions: () => void;
 
   /* phases */
   addPhase: (name?: string) => string;
@@ -489,6 +495,54 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       const project = s.projects[s.activeProjectId];
       if (!project) return s;
       return { projects: { ...s.projects, [project.id]: { ...project, name: trimmed } } };
+    });
+  },
+
+  setProjectAiInstructions(text) {
+    set((s) => {
+      const project = s.projects[s.activeProjectId];
+      if (!project) return s;
+      const now = new Date().toISOString();
+      return {
+        projects: {
+          ...s.projects,
+          [project.id]: {
+            ...project,
+            aiInstructionsPrevious: project.aiInstructions,
+            aiInstructions: text,
+            aiInstructionsUpdatedAt: now,
+          },
+        },
+      };
+    });
+  },
+
+  setProjectAiInstructionsEnabled(enabled) {
+    set((s) => {
+      const project = s.projects[s.activeProjectId];
+      if (!project) return s;
+      return {
+        projects: { ...s.projects, [project.id]: { ...project, aiInstructionsEnabled: enabled } },
+      };
+    });
+  },
+
+  restorePreviousProjectAiInstructions() {
+    set((s) => {
+      const project = s.projects[s.activeProjectId];
+      if (!project || project.aiInstructionsPrevious === undefined) return s;
+      const now = new Date().toISOString();
+      return {
+        projects: {
+          ...s.projects,
+          [project.id]: {
+            ...project,
+            aiInstructions: project.aiInstructionsPrevious,
+            aiInstructionsPrevious: project.aiInstructions,
+            aiInstructionsUpdatedAt: now,
+          },
+        },
+      };
     });
   },
 

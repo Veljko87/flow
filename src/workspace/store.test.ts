@@ -24,6 +24,57 @@ beforeEach(() => {
 });
 
 /* ------------------------------------------------------------------ */
+/* Project AI Instructions (§6)                                        */
+/* ------------------------------------------------------------------ */
+
+describe('project AI instructions', () => {
+  it('saves text, stamps the time, and starts with no previous version', () => {
+    expect(project().aiInstructionsPrevious).toBeUndefined();
+    store().setProjectAiInstructions('Use metric units. Cite official gazette sources.');
+    expect(project().aiInstructions).toBe('Use metric units. Cite official gazette sources.');
+    expect(project().aiInstructionsUpdatedAt).toBeDefined();
+  });
+
+  it('stashes the prior value on every save (§6 "preserve previous value")', () => {
+    store().setProjectAiInstructions('first');
+    expect(project().aiInstructionsPrevious).toBe('');
+    store().setProjectAiInstructions('second');
+    expect(project().aiInstructionsPrevious).toBe('first');
+    expect(project().aiInstructions).toBe('second');
+  });
+
+  it('enables and disables without touching the saved text', () => {
+    store().setProjectAiInstructions('keep me');
+    store().setProjectAiInstructionsEnabled(true);
+    expect(project().aiInstructionsEnabled).toBe(true);
+    expect(project().aiInstructions).toBe('keep me');
+
+    store().setProjectAiInstructionsEnabled(false);
+    expect(project().aiInstructionsEnabled).toBe(false);
+    expect(project().aiInstructions).toBe('keep me');
+  });
+
+  it('restores the previous version, and the restore is itself reversible', () => {
+    store().setProjectAiInstructions('first');
+    store().setProjectAiInstructions('second');
+
+    store().restorePreviousProjectAiInstructions();
+    expect(project().aiInstructions).toBe('first');
+    expect(project().aiInstructionsPrevious).toBe('second');
+
+    store().restorePreviousProjectAiInstructions();
+    expect(project().aiInstructions).toBe('second');
+    expect(project().aiInstructionsPrevious).toBe('first');
+  });
+
+  it('does nothing when there is no previous version to restore', () => {
+    const before = project();
+    store().restorePreviousProjectAiInstructions();
+    expect(project()).toBe(before);
+  });
+});
+
+/* ------------------------------------------------------------------ */
 /* Phases                                                              */
 /* ------------------------------------------------------------------ */
 
