@@ -8,6 +8,7 @@ import {
   workspaceStateSchema,
 } from './schema';
 import type {
+  AgentRun,
   ChatMessage,
   DocumentSettings,
   FlowDocument,
@@ -43,6 +44,16 @@ import {
 import { buildNominalDataChatSystemPrompt, parseProposalResponse } from './data/nominalDataChat';
 import type { ProposalMessageContent } from './data/nominalDataChat';
 import type { KnowledgeContextSource, TableMessageContent, TopicChatOutputFormat } from './data/topicChat';
+import { computeMissingRequiredFields } from './data/dashboard';
+import { applyOperationToDocumentContent, isDocumentContentOp, parseAgentOperations } from './data/agentOps';
+import type { AgentOperation, DocumentContentOp } from './data/agentOps';
+import {
+  buildAgentOperationsSystemPrompt,
+  buildAgentPlanSystemPrompt,
+  buildTopicTranscript,
+  parseAgentPlan,
+} from './data/agent';
+import type { AgentPlan, AgentScope, AgentTargetDocument, AgentTopicContext } from './data/agent';
 
 type ExtractionSource = Omit<Extract<ValueSource, { kind: 'ai_extraction' }>, 'kind'>;
 /** Which organization / project / phase / document a value is being authored at. */
@@ -216,6 +227,31 @@ type WorkspaceActions = {
   rejectDataProposal: (messageId: string, proposalIndex: number) => void;
   /** "Edit" before applying (§19). */
   setDataProposalValue: (messageId: string, proposalIndex: number, value: string) => void;
+
+  /* Agent mode (§20) — plan, then approve, then operations, then diff, then apply, with undo. */
+  /** Creates the run and immediately requests its plan. Returns '' (creates nothing) for a blank instruction or empty scope. */
+  startAgentRun: (input: {
+    scope: AgentScope;
+    documentIds: string[];
+    topicIds: string[];
+    useGlobalKnowledge: boolean;
+    instruction: string;
+    model: string;
+  }) => string;
+  /** Re-requests the plan, e.g. after editing the instruction post-error. */
+  regenerateAgentPlan: (runId: string, model: string) => void;
+  /** User approval of the plan (§20 step 6) — moves to the operations stage. */
+  approveAgentPlan: (runId: string, model: string) => void;
+  /** Re-rolls operations for the same approved plan. */
+  regenerateAgentOperations: (runId: string, model: string) => void;
+  /** Aborts an in-flight plan/operations request. */
+  cancelAgentRun: (runId: string) => void;
+  /** Deletes a not-yet-applied run to start over. */
+  discardAgentRun: (runId: string) => void;
+  /** Applies every valid proposed operation transactionally; snapshots prior state first (§20 steps 10-11). */
+  applyAgentRun: (runId: string) => void;
+  /** Restores the pre-apply snapshot (§20 step 11). */
+  undoAgentRun: (runId: string) => void;
 };
 
 /** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
@@ -486,6 +522,181 @@ async function streamIntoNominalDataMessage(
     }));
   } finally {
     chatControllers.delete(assistantMessageId);
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Agent mode (§20)                                                    */
+/* ------------------------------------------------------------------ */
+
+/** Cast target for `AgentRun.targetScope`, which is `unknown` at the schema boundary. */
+export type AgentRunTargetScope = { kind: AgentScope; documentIds: string[] };
+
+type AgentUndoSnapshot = { documents: WorkspaceState['documents']; fieldValues: WorkspaceState['fieldValues'] };
+
+/** A never-opened document's `editorContent` is `null` — TipTap's `setContent` needs a structurally valid doc, not `null`. */
+function editorContentOrEmpty(content: unknown): JSONContent {
+  return (content ?? { type: 'doc', content: [{ type: 'paragraph' }] }) as JSONContent;
+}
+
+function agentTargetDocuments(state: WorkspaceStore, documentIds: readonly string[]): AgentTargetDocument[] {
+  return documentIds
+    .map((id) => state.documents[id])
+    .filter((d): d is FlowDocument => d !== undefined)
+    .map((d) => ({ id: d.id, name: d.name, content: d.editorContent }));
+}
+
+function agentTopicContexts(state: WorkspaceStore, topicIds: readonly string[]): AgentTopicContext[] {
+  return topicIds
+    .map((id) => state.topics[id])
+    .filter((t): t is Topic => t !== undefined)
+    .map((t) => ({
+      id: t.id,
+      name: t.name,
+      instructions: t.instructions,
+      transcript: buildTopicTranscript(
+        t.messageIds.map((mid) => state.messages[mid]).filter((m): m is ChatMessage => m !== undefined),
+      ),
+    }));
+}
+
+/** Missing-required-field warnings for the active phase (§20: "missing-value warnings" in the Agent's inspectable scope). */
+function agentMissingValueWarnings(state: WorkspaceStore): string[] {
+  const project = state.projects[state.activeProjectId];
+  const phase = project ? state.phases[project.activePhaseId] : undefined;
+  if (!project || !phase) return [];
+  const missing = computeMissingRequiredFields(
+    Object.values(state.fieldDefinitions),
+    state.fieldValues,
+    [{ id: phase.id, name: phase.name, order: phase.order }],
+    { organizationId: project.organizationId, projectId: project.id },
+  );
+  return missing.map((m) => `${m.definition.key} (required, ${m.phaseName})`);
+}
+
+/** Runs the plan stage (§20 step 5) for a run already created with status 'planning'. */
+async function runAgentPlanStage(runId: string, model: string): Promise<void> {
+  chatControllers.get(runId)?.abort();
+  const controller = new AbortController();
+  chatControllers.set(runId, controller);
+
+  const state = useWorkspaceStore.getState();
+  const run = state.agentRuns[runId];
+  const project = state.projects[state.activeProjectId];
+  if (!run || !project) return;
+
+  const targetScope = run.targetScope as AgentRunTargetScope;
+  const targetDocuments = agentTargetDocuments(state, targetScope.documentIds);
+  const topics = agentTopicContexts(state, run.topicIds);
+  const nominalDataSnapshot = liveNominalDataSnapshot(state);
+  const knowledgeContext = run.sourceIds.length > 0 ? resolveGlobalKnowledgeContext(state) : '';
+  const missingValueWarnings = agentMissingValueWarnings(state);
+  const system = buildAgentPlanSystemPrompt(
+    project,
+    targetScope.kind,
+    targetDocuments,
+    topics,
+    nominalDataSnapshot,
+    knowledgeContext,
+    missingValueWarnings,
+  );
+
+  try {
+    const text = await streamClaude(
+      { model, maxTokens: 1536, system, messages: [{ role: 'user', content: run.instruction }] },
+      { onText: () => {} },
+      controller.signal,
+    );
+    const plan = parseAgentPlan(text);
+    useWorkspaceStore.setState((s) => {
+      const current = s.agentRuns[runId];
+      if (!current) return s;
+      return {
+        agentRuns: {
+          ...s.agentRuns,
+          [runId]: plan
+            ? { ...current, status: 'awaiting-approval', plan }
+            : { ...current, status: 'error', error: `Could not parse a plan from the response:\n${text.slice(0, 500)}` },
+        },
+      };
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return; // cancelled — see cancelAgentRun
+    const message = err instanceof Error ? err.message : 'Claude request failed.';
+    useWorkspaceStore.setState((s) => {
+      const current = s.agentRuns[runId];
+      if (!current) return s;
+      return { agentRuns: { ...s.agentRuns, [runId]: { ...current, status: 'error', error: message } } };
+    });
+  } finally {
+    chatControllers.delete(runId);
+  }
+}
+
+/** Runs the operations stage (§20 step 7) against an already-approved plan. */
+async function runAgentOperationsStage(runId: string, model: string): Promise<void> {
+  chatControllers.get(runId)?.abort();
+  const controller = new AbortController();
+  chatControllers.set(runId, controller);
+
+  const state = useWorkspaceStore.getState();
+  const run = state.agentRuns[runId];
+  const project = state.projects[state.activeProjectId];
+  if (!run || !project || run.plan === null || run.plan === undefined) return;
+
+  const targetScope = run.targetScope as AgentRunTargetScope;
+  const targetDocuments = agentTargetDocuments(state, targetScope.documentIds);
+  const topics = agentTopicContexts(state, run.topicIds);
+  const nominalDataSnapshot = liveNominalDataSnapshot(state);
+  const knowledgeContext = run.sourceIds.length > 0 ? resolveGlobalKnowledgeContext(state) : '';
+  const missingValueWarnings = agentMissingValueWarnings(state);
+  const plan = run.plan as AgentPlan;
+  const system = buildAgentOperationsSystemPrompt(
+    project,
+    targetScope.kind,
+    targetDocuments,
+    topics,
+    nominalDataSnapshot,
+    knowledgeContext,
+    missingValueWarnings,
+    plan,
+  );
+
+  try {
+    const text = await streamClaude(
+      { model, maxTokens: 4096, system, messages: [{ role: 'user', content: run.instruction }] },
+      { onText: () => {} },
+      controller.signal,
+    );
+    const parsed = parseAgentOperations(text, targetScope.documentIds);
+    useWorkspaceStore.setState((s) => {
+      const current = s.agentRuns[runId];
+      if (!current) return s;
+      if (!parsed || parsed.valid.length + parsed.rejected.length === 0) {
+        return {
+          agentRuns: {
+            ...s.agentRuns,
+            [runId]: { ...current, status: 'error', error: `Could not parse operations from the response:\n${text.slice(0, 500)}` },
+          },
+        };
+      }
+      return {
+        agentRuns: {
+          ...s.agentRuns,
+          [runId]: { ...current, status: 'ready', proposedOperations: parsed.valid, rejectedOperations: parsed.rejected },
+        },
+      };
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return; // cancelled — see cancelAgentRun
+    const message = err instanceof Error ? err.message : 'Claude request failed.';
+    useWorkspaceStore.setState((s) => {
+      const current = s.agentRuns[runId];
+      if (!current) return s;
+      return { agentRuns: { ...s.agentRuns, [runId]: { ...current, status: 'error', error: message } } };
+    });
+  } finally {
+    chatControllers.delete(runId);
   }
 }
 
@@ -1733,6 +1944,190 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       const c = msg.content as ProposalMessageContent;
       const proposals = c.proposals.map((p, i) => (i === proposalIndex ? { ...p, proposedValue: value } : p));
       return { messages: { ...s.messages, [messageId]: { ...msg, content: { proposals } } } };
+    });
+  },
+
+  /* ---------------- agent mode (§20) ---------------- */
+
+  startAgentRun(input) {
+    const project = get().projects[get().activeProjectId];
+    const instruction = input.instruction.trim();
+    if (!project || instruction === '' || input.documentIds.length === 0) return '';
+
+    const run: AgentRun = {
+      id: `agent-${newId()}`,
+      projectId: project.id,
+      instruction,
+      targetScope: { kind: input.scope, documentIds: input.documentIds } satisfies AgentRunTargetScope,
+      sourceIds: input.useGlobalKnowledge ? project.globalKnowledgeSourceIds : [],
+      topicIds: input.topicIds,
+      plan: null,
+      proposedOperations: [],
+      status: 'planning',
+      createdAt: new Date().toISOString(),
+    };
+    set((s) => ({ agentRuns: { ...s.agentRuns, [run.id]: run } }));
+    void runAgentPlanStage(run.id, input.model);
+    return run.id;
+  },
+
+  regenerateAgentPlan(runId, model) {
+    set((s) => {
+      const run = s.agentRuns[runId];
+      if (!run) return s;
+      return { agentRuns: { ...s.agentRuns, [runId]: { ...run, status: 'planning', plan: null, error: undefined } } };
+    });
+    void runAgentPlanStage(runId, model);
+  },
+
+  approveAgentPlan(runId, model) {
+    set((s) => {
+      const run = s.agentRuns[runId];
+      if (!run || run.plan === null || run.plan === undefined) return s;
+      return { agentRuns: { ...s.agentRuns, [runId]: { ...run, status: 'generating', error: undefined } } };
+    });
+    void runAgentOperationsStage(runId, model);
+  },
+
+  regenerateAgentOperations(runId, model) {
+    set((s) => {
+      const run = s.agentRuns[runId];
+      if (!run) return s;
+      return {
+        agentRuns: {
+          ...s.agentRuns,
+          [runId]: { ...run, status: 'generating', proposedOperations: [], rejectedOperations: [], error: undefined },
+        },
+      };
+    });
+    void runAgentOperationsStage(runId, model);
+  },
+
+  cancelAgentRun(runId) {
+    chatControllers.get(runId)?.abort();
+    chatControllers.delete(runId);
+    // Aborting the request alone would leave the run stuck showing
+    // "planning"/"generating" forever, since the stage functions' AbortError
+    // branch deliberately leaves state untouched (a superseding regenerate
+    // shouldn't clobber a newer run's status). An explicit user Cancel needs
+    // its own terminal state so the UI can offer retry/discard.
+    set((s) => {
+      const run = s.agentRuns[runId];
+      if (!run || (run.status !== 'planning' && run.status !== 'generating')) return s;
+      return { agentRuns: { ...s.agentRuns, [runId]: { ...run, status: 'error', error: 'Cancelled.' } } };
+    });
+  },
+
+  discardAgentRun(runId) {
+    set((s) => {
+      const rest = { ...s.agentRuns };
+      delete rest[runId];
+      return { agentRuns: rest };
+    });
+  },
+
+  applyAgentRun(runId) {
+    const state = get();
+    const run = state.agentRuns[runId];
+    if (!run || run.status !== 'ready') return;
+    const operations = run.proposedOperations as AgentOperation[];
+    if (operations.length === 0) return;
+
+    const project = state.projects[state.activeProjectId];
+    if (!project) return;
+    const chain = {
+      organizationId: project.organizationId,
+      projectId: project.id,
+      phaseId: project.activePhaseId,
+      documentId: project.activeDocumentId,
+    };
+
+    // Snapshotted before anything is mutated — §20 step 11 "support undo".
+    // The pre-apply Records are never mutated in place elsewhere, only
+    // replaced by `set`, so holding these references is a valid restore point.
+    const undoSnapshot: AgentUndoSnapshot = { documents: state.documents, fieldValues: state.fieldValues };
+
+    const byDocument = new Map<string, DocumentContentOp[]>();
+    for (const op of operations) {
+      if (!isDocumentContentOp(op)) continue;
+      const list = byDocument.get(op.documentId) ?? [];
+      list.push(op);
+      byDocument.set(op.documentId, list);
+    }
+    if (byDocument.size > 0) {
+      set((s) => {
+        const documents = { ...s.documents };
+        for (const [documentId, ops] of byDocument) {
+          const doc = documents[documentId];
+          if (!doc) continue;
+          let content: unknown = doc.editorContent;
+          for (const op of ops) content = applyOperationToDocumentContent(content, op);
+          documents[documentId] = { ...doc, editorContent: content, updatedAt: new Date().toISOString() };
+        }
+        return { documents };
+      });
+
+      // The mounted TipTap instance for the active document captures its
+      // content once at mount (`DocumentEditor`'s `useEditor` is keyed on
+      // `doc.id`, not `doc.editorContent`) and never re-reads the store on an
+      // external change — this is also why Topic Chat's insertions drive
+      // `activeEditor` directly rather than writing `documents[id]` alone.
+      // Writing the store above is still correct (it's what persists and
+      // what a *closed* document's next open reads from) — but the live pane
+      // needs an explicit resync if the run touched the document open right now.
+      const after = get();
+      const editor = after.activeEditor;
+      const activeDocumentId = project.activeDocumentId;
+      if (editor && !editor.isDestroyed && byDocument.has(activeDocumentId)) {
+        editor.commands.setContent(editorContentOrEmpty(after.documents[activeDocumentId].editorContent), { emitUpdate: false });
+      }
+    }
+
+    for (const op of operations) {
+      if (op.op !== 'proposeDataUpdate') continue;
+      // Matched against the exact key the model was given (the live Nominal
+      // Data snapshot) — an unmatched key stays un-appliable, same rule as
+      // Nominal Data Chat's applyDataProposal.
+      const definition = Object.values(state.fieldDefinitions).find((d) => d.key === op.key);
+      if (!definition) continue;
+      const scopeId = scopeIdFor(chain, definition.scopeType);
+      if (scopeId === undefined) continue;
+      get().setFieldValue(definition.id, { scopeType: definition.scopeType, scopeId }, { type: 'text', text: op.proposedValue });
+    }
+
+    for (const op of operations) {
+      if (op.op !== 'createTopic') continue;
+      const topicId = get().addTopic(op.documentId, op.name);
+      if (topicId && op.instructions) get().setTopicInstructions(topicId, op.instructions);
+    }
+
+    set((s) => {
+      const current = s.agentRuns[runId];
+      if (!current) return s;
+      return { agentRuns: { ...s.agentRuns, [runId]: { ...current, status: 'applied', undoSnapshot, undone: false } } };
+    });
+  },
+
+  undoAgentRun(runId) {
+    const state = get();
+    const run = state.agentRuns[runId];
+    if (!run || run.status !== 'applied' || run.undone || !run.undoSnapshot) return;
+    const snapshot = run.undoSnapshot as AgentUndoSnapshot;
+    set(() => ({ documents: snapshot.documents, fieldValues: snapshot.fieldValues }));
+
+    // Same resync the apply path needs (see applyAgentRun) — otherwise the
+    // mounted editor keeps showing the applied content, and its own
+    // debounced save would re-persist that stale content over the restore.
+    const project = state.projects[state.activeProjectId];
+    const editor = state.activeEditor;
+    if (project && editor && !editor.isDestroyed) {
+      editor.commands.setContent(editorContentOrEmpty(snapshot.documents[project.activeDocumentId]?.editorContent), { emitUpdate: false });
+    }
+
+    set((s) => {
+      const current = s.agentRuns[runId];
+      if (!current) return s;
+      return { agentRuns: { ...s.agentRuns, [runId]: { ...current, undone: true } } };
     });
   },
 

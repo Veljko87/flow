@@ -287,9 +287,14 @@ export const agentRunSchema = z.looseObject({
   topicIds: z.array(z.string()),
   plan: z.unknown(),
   proposedOperations: z.array(z.unknown()),
+  /** Operations a run's own operations-stage response failed Zod validation on (brief AC "Invalid Agent operation rejection"), shown alongside the diff rather than silently dropped. */
+  rejectedOperations: z.array(z.unknown()).optional(),
   status: agentRunStatusSchema,
   createdAt: z.string(),
   error: z.string().optional(),
+  /** Captured immediately before `applyAgentRun` mutates anything, so `undoAgentRun` can restore exactly (brief §20 step 11: "support undo"). */
+  undoSnapshot: z.unknown().optional(),
+  undone: z.boolean().optional(),
 });
 export type AgentRun = z.infer<typeof agentRunSchema>;
 

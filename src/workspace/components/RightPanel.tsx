@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { ChevronDown, ChevronRight, Maximize2, Minimize2, MessageSquare, Plus } from 'lucide-react';
+import { ChevronDown, ChevronRight, Maximize2, Minimize2, Plus } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import { RIGHT_TABS } from '../schema';
 import type { FlowDocument, Phase, Topic } from '../schema';
+import { AgentView } from './AgentView';
 import { NominalDataChatView } from './NominalDataChatView';
 import { TopicChatView } from './TopicChatView';
 
@@ -355,15 +356,7 @@ function NominalDataView() {
         ))}
       </div>
       <div className="min-h-0 flex-1">
-        {mode === 'chat' ? (
-          <NominalDataChatView />
-        ) : (
-          <div className="p-2">
-            <Pending icon={<MessageSquare size={13} />}>
-              Agent mode (scope, plan, structured operations, diff, approval, undo) is a follow-up.
-            </Pending>
-          </div>
-        )}
+        {mode === 'chat' ? <NominalDataChatView /> : <AgentView />}
       </div>
     </div>
   );
@@ -375,18 +368,4 @@ function NominalDataView() {
 
 function Empty({ children }: { children: React.ReactNode }) {
   return <p className="p-3 text-[11px] text-ink-3">{children}</p>;
-}
-
-/**
- * Honest placeholder. §22/§30 forbid presenting non-functional UI as working,
- * so unbuilt surfaces say what they are and which task delivers them rather
- * than rendering a dead composer.
- */
-function Pending({ icon, children }: { icon: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <div className="flex items-start gap-2 rounded border border-dashed border-(--border-default) p-2.5 text-[11px] text-ink-3">
-      <span className="mt-0.5 shrink-0">{icon}</span>
-      <span>{children}</span>
-    </div>
-  );
 }
