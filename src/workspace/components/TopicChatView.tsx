@@ -35,6 +35,7 @@ export function TopicChatView({ topic }: { topic: Topic }) {
   const regenerateTopicMessage = useWorkspaceStore((s) => s.regenerateTopicMessage);
   const cancelTopicMessage = useWorkspaceStore((s) => s.cancelTopicMessage);
   const insertTopicMessageIntoDocument = useWorkspaceStore((s) => s.insertTopicMessageIntoDocument);
+  const insertTopicMessageAsLinkedContent = useWorkspaceStore((s) => s.insertTopicMessageAsLinkedContent);
 
   const [prompt, setPrompt] = useState('');
   const [model, setModel] = useState<string>('claude-sonnet-5');
@@ -78,6 +79,7 @@ export function TopicChatView({ topic }: { topic: Topic }) {
                 onRegenerate={() => regenerateTopicMessage(message.id)}
                 onCancel={() => cancelTopicMessage(message.id)}
                 onInsert={() => insertTopicMessageIntoDocument(message.id)}
+                onInsertLinked={() => insertTopicMessageAsLinkedContent(message.id)}
               />
             ))}
           </div>
@@ -139,12 +141,14 @@ function MessageBlock({
   onRegenerate,
   onCancel,
   onInsert,
+  onInsertLinked,
 }: {
   message: ChatMessage;
   stream: ChatStreamStatus | undefined;
   onRegenerate: () => void;
   onCancel: () => void;
   onInsert: () => void;
+  onInsertLinked: () => void;
 }) {
   const isBusy = stream?.status === 'pending' || stream?.status === 'streaming';
   const isError = stream?.status === 'error';
@@ -192,8 +196,17 @@ function MessageBlock({
               className="hover:text-accent disabled:pointer-events-none disabled:text-ink-4"
               disabled={liveText.trim() === ''}
               onClick={onInsert}
+              title="Plain paragraphs at the cursor — no live link back to this response"
             >
-              Insert into document
+              Insert as editable copy
+            </button>
+            <button
+              className="hover:text-accent disabled:pointer-events-none disabled:text-ink-4"
+              disabled={liveText.trim() === ''}
+              onClick={onInsertLinked}
+              title="Same content, wrapped with its source Topic, prompt, model, and timestamp"
+            >
+              Insert as linked content
             </button>
             <button className="hover:text-ink" onClick={onRegenerate}>
               Regenerate

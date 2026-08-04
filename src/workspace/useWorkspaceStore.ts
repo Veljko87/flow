@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { Editor } from '@tiptap/core';
+import type { Editor, JSONContent } from '@tiptap/core';
 import {
   createDocument,
   createEmptyWorkspace,
@@ -158,6 +158,8 @@ type WorkspaceActions = {
   cancelTopicMessage: (assistantMessageId: string) => void;
   /** "Insert as editable copy" (§16) — plain paragraphs at the cursor, no live link. */
   insertTopicMessageIntoDocument: (messageId: string) => void;
+  /** "Insert as linked content" (§16) — same paragraphs, wrapped with provenance the reader can inspect. */
+  insertTopicMessageAsLinkedContent: (messageId: string) => void;
 };
 
 /** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
@@ -295,6 +297,22 @@ function modelFromProvenance(provenance: unknown): string {
     if (typeof model === 'string' && model.trim() !== '') return model;
   }
   return 'claude-sonnet-5';
+}
+
+/** One paragraph per blank-line-separated block — shared by both insert modes. */
+function textToParagraphs(text: string): JSONContent[] {
+  return text.split(/\n{2,}/).map((block) => ({
+    type: 'paragraph',
+    content: block.trim() === '' ? [] : [{ type: 'text', text: block.replace(/\s+/g, ' ').trim() }],
+  }));
+}
+
+/** The preceding user turn's text, if any — the "prompt" a linked block's provenance carries. */
+function precedingPrompt(state: WorkspaceStore, topic: Topic, messageId: string): string {
+  const index = topic.messageIds.indexOf(messageId);
+  if (index <= 0) return '';
+  const prior = state.messages[topic.messageIds[index - 1]];
+  return prior && prior.role === 'user' && typeof prior.content === 'string' ? prior.content : '';
 }
 
 /** Streams a Claude turn into an already-created assistant message, in place. */
@@ -1118,12 +1136,38 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     if (message.contentType !== 'text' || typeof message.content !== 'string') return;
     const text = message.content.trim();
     if (text === '') return;
-    // Plain "insert as editable copy" (§16); one paragraph per blank-line-separated block.
-    const paragraphs = text.split(/\n{2,}/).map((block) => ({
-      type: 'paragraph',
-      content: block.trim() === '' ? [] : [{ type: 'text', text: block.replace(/\s+/g, ' ').trim() }],
-    }));
-    editor.chain().focus().insertContent(paragraphs).run();
+    // "Insert as editable copy" (§16) — plain paragraphs, no provenance wrapper.
+    editor.chain().focus().insertContent(textToParagraphs(text)).run();
+  },
+
+  insertTopicMessageAsLinkedContent(messageId) {
+    const state = get();
+    const message = state.messages[messageId];
+    const editor = state.activeEditor;
+    if (!message || !editor || editor.isDestroyed) return;
+    if (message.contentType !== 'text' || typeof message.content !== 'string') return;
+    const text = message.content.trim();
+    if (text === '') return;
+    const topic = state.topics[message.scopeId];
+    if (!topic) return;
+
+    // "Insert as linked content" (§16) — same paragraphs, wrapped with the
+    // provenance a reader can inspect: which topic, what prompt produced it,
+    // which model, and when.
+    editor
+      .chain()
+      .focus()
+      .insertResponseBlock(
+        {
+          topicId: topic.id,
+          responseId: messageId,
+          prompt: precedingPrompt(state, topic, messageId),
+          createdAt: message.createdAt,
+          model: modelFromProvenance(message.provenance),
+        },
+        textToParagraphs(text),
+      )
+      .run();
   },
 
   /* ---------------- legacy ---------------- */

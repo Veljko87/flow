@@ -56,7 +56,7 @@ describe('editor schema', () => {
       'paragraph', 'heading', 'bold', 'italic', 'underline', 'textStyle', 'highlight',
       'link', 'image', 'bulletList', 'orderedList', 'taskList', 'taskItem',
       'table', 'tableRow', 'tableHeader', 'tableCell',
-      'horizontalRule', 'pageBreak', 'nominalDataToken', 'hardBreak',
+      'horizontalRule', 'pageBreak', 'nominalDataToken', 'responseBlock', 'hardBreak',
     ]) {
       expect(names.has(required), `missing schema entry: ${required}`).toBe(true);
     }
@@ -378,12 +378,58 @@ describe('nominal data token', () => {
   });
 });
 
+describe('linked response block (Task D §16)', () => {
+  it('round-trips its provenance attributes and inner content', () => {
+    const editor = makeEditor();
+    editor.commands.insertResponseBlock(
+      { topicId: 'topic-1', responseId: 'msg-1', prompt: 'напиши опис', createdAt: '2026-01-01T00:00:00Z', model: 'claude-sonnet-5' },
+      [{ type: 'paragraph', content: [{ type: 'text', text: 'Генерисани текст' }] }],
+    );
+    const restored = makeEditor(editor.getJSON());
+    const json = JSON.stringify(restored.getJSON());
+    expect(json).toContain('topic-1');
+    expect(json).toContain('msg-1');
+    expect(json).toContain('напиши опис');
+    expect(json).toContain('claude-sonnet-5');
+    expect(restored.getText()).toContain('Генерисани текст');
+    editor.destroy();
+    restored.destroy();
+  });
+
+  it('renders a caption via a data attribute, not literal text in the model', () => {
+    const editor = makeEditor();
+    editor.commands.insertResponseBlock(
+      { topicId: 't', responseId: 'm', prompt: '', createdAt: '2026-01-01T00:00:00Z', model: 'claude-haiku-4-5' },
+      [{ type: 'paragraph', content: [{ type: 'text', text: 'x' }] }],
+    );
+    const html = editor.getHTML();
+    expect(html).toContain('data-caption="Linked · claude-haiku-4-5');
+    // The caption is CSS ::before content — it must never be real text content.
+    expect(editor.getText()).not.toContain('Linked ·');
+    editor.destroy();
+  });
+});
+
 /* ------------------------------------------------------------------ */
 /* Print                                                               */
 /* ------------------------------------------------------------------ */
 
 describe('print output', () => {
   const settings = DEFAULT_DOCUMENT_SETTINGS;
+
+  it('prints a linked response block\'s content, and neutralizes its border/spacing for paper', () => {
+    const editor = makeEditor();
+    editor.commands.insertResponseBlock(
+      { topicId: 't', responseId: 'm', prompt: '', createdAt: '2026-01-01T00:00:00Z', model: 'claude-sonnet-5' },
+      [{ type: 'paragraph', content: [{ type: 'text', text: 'Технички опис из чета' }] }],
+    );
+    const html = buildPrintHtml(editor.getHTML(), settings, 'Doc');
+    expect(html).toContain('Технички опис из чета');
+    // The caption itself is CSS ::before content this stylesheet never
+    // defines — belt-and-braces, the border/spacing chrome is also stripped.
+    expect(html).toContain('.flow-response-block { border: none; margin: 0; padding: 0; }');
+    editor.destroy();
+  });
 
   it('contains the document content and nothing from the application shell', () => {
     const editor = makeEditor();

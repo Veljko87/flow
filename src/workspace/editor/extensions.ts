@@ -7,7 +7,7 @@ import Image from '@tiptap/extension-image';
 import TextAlign from '@tiptap/extension-text-align';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
-import type { Extensions } from '@tiptap/core';
+import type { Extensions, JSONContent } from '@tiptap/core';
 
 /**
  * Flow Docs document schema (spec §8).
@@ -35,6 +35,10 @@ declare module '@tiptap/core' {
     nominalDataToken: {
       /** Insert a live/detached Nominal Data reference (wired up in Task C). */
       insertNominalDataToken: (attrs: NominalDataTokenNodeAttrs) => ReturnType;
+    };
+    responseBlock: {
+      /** "Insert as linked content" (§16) — wraps generated content with its provenance. */
+      insertResponseBlock: (attrs: ResponseBlockAttrs, content: JSONContent[]) => ReturnType;
     };
   }
 }
@@ -236,6 +240,81 @@ export const NominalDataToken = Node.create({
 });
 
 /* ------------------------------------------------------------------ */
+/* Linked chat response (Task D §16)                                   */
+/* ------------------------------------------------------------------ */
+
+export type ResponseBlockAttrs = {
+  topicId: string;
+  responseId: string;
+  /** The user prompt that produced this response — carried for "inspect provenance". */
+  prompt: string;
+  createdAt: string;
+  model: string;
+};
+
+function formatResponseCaption(attrs: ResponseBlockAttrs): string {
+  const date = new Date(attrs.createdAt);
+  const dateLabel = Number.isNaN(date.getTime()) ? attrs.createdAt : date.toLocaleDateString();
+  return `Linked · ${attrs.model || 'assistant'} · ${dateLabel}`;
+}
+
+/**
+ * "Insert as linked content" (§16), the alternative to a plain editable
+ * copy: the block holds real, still-editable paragraph content but carries
+ * its `ResponseProvenance` (topic, prompt, model, timestamp) as node
+ * attributes, and shows a small caption while authoring so the source is
+ * always inspectable at a glance rather than hidden behind a click.
+ *
+ * The caption is CSS `::before` content in the editor stylesheet only — the
+ * print pipeline (`printDocument.ts`) builds its own stylesheet from scratch
+ * and never loads this one, so the caption is structurally absent from
+ * paper without any extra suppression logic.
+ */
+export const ResponseBlock = Node.create({
+  name: 'responseBlock',
+  group: 'block',
+  content: 'block+',
+  defining: true,
+
+  addAttributes() {
+    return {
+      topicId: { default: '' },
+      responseId: { default: '' },
+      prompt: { default: '' },
+      createdAt: { default: '' },
+      model: { default: '' },
+    };
+  },
+
+  parseHTML() {
+    return [{ tag: 'div[data-response-block]' }];
+  },
+
+  renderHTML({ HTMLAttributes, node }) {
+    const attrs = node.attrs as ResponseBlockAttrs;
+    return [
+      'div',
+      mergeAttributes(HTMLAttributes, {
+        'data-response-block': '',
+        class: 'flow-response-block',
+        'data-caption': formatResponseCaption(attrs),
+        ...(attrs.prompt.trim() !== '' ? { title: `Prompt: ${attrs.prompt}` } : {}),
+      }),
+      0,
+    ];
+  },
+
+  addCommands() {
+    return {
+      insertResponseBlock:
+        (attrs, content) =>
+        ({ commands }) =>
+          commands.insertContent({ type: this.name, attrs, content }),
+    };
+  },
+});
+
+/* ------------------------------------------------------------------ */
 /* Extension set                                                       */
 /* ------------------------------------------------------------------ */
 
@@ -270,6 +349,7 @@ export function buildExtensions(): Extensions {
     FlowHorizontalRule,
     PageBreak,
     NominalDataToken,
+    ResponseBlock,
 
     Placeholder.configure({ placeholder: 'Start writing…' }),
   ];

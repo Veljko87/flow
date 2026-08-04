@@ -78,6 +78,11 @@ export function buildPrintHtml(
      (§13). Task C supplies the resolution; the chrome is stripped here. */
   .flow-token { all: unset; }
 
+  /* A linked response block's caption is CSS ::before content that this
+     stylesheet never defines, so it is already absent — this only strips
+     the border/spacing so no inherited style can leak onto paper. */
+  .flow-response-block { border: none; margin: 0; padding: 0; }
+
   /* Decorations are view-only and never reach this document, but belt and
      braces: they must never render on paper (§11). */
   .npc { display: none !important; }

@@ -468,6 +468,36 @@ button:focus-visible,
   white-space: nowrap;
 }
 
+/* ---- linked chat response block (Task D §16) ---------------------------- */
+
+/*
+  "Insert as linked content" from Topic Chat. The border and caption are
+  authoring-time chrome — the print pipeline builds its own stylesheet from
+  scratch and never loads this one, so the caption is structurally absent
+  from paper with no extra suppression needed.
+*/
+.flow-prose .flow-response-block {
+  position: relative;
+  border-left: 2px solid var(--accent-border);
+  padding: 2pt 0 2pt 10pt;
+  margin: 8pt 0;
+}
+
+.flow-prose .flow-response-block::before {
+  content: attr(data-caption);
+  display: block;
+  font-family: var(--font-sans);
+  font-size: 8pt;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  margin-bottom: 3pt;
+}
+
+.flow-prose .flow-response-block > *:last-child {
+  margin-bottom: 0;
+}
+
 /* ---- non-printing characters ------------------------------------------- */
 
 /*

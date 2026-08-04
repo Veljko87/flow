@@ -182,3 +182,35 @@ describe('insertTopicMessageIntoDocument', () => {
     expect(run).toHaveBeenCalled();
   });
 });
+
+describe('insertTopicMessageAsLinkedContent', () => {
+  it('wraps the response with provenance carrying its topic, preceding prompt, model, and timestamp', async () => {
+    const run = vi.fn();
+    const insertResponseBlock = vi.fn(() => ({ run }));
+    const focus = vi.fn(() => ({ insertResponseBlock }));
+    const chain = vi.fn(() => ({ focus }));
+    const fakeEditor = { isDestroyed: false, chain } as unknown as Parameters<
+      ReturnType<typeof useWorkspaceStore.getState>['setActiveEditor']
+    >[0];
+    useWorkspaceStore.getState().setActiveEditor(fakeEditor);
+
+    const topicId = useWorkspaceStore.getState().addTopic(activeDocId(), 'Topic');
+    useWorkspaceStore.getState().sendTopicMessage(topicId, 'напиши опис', 'claude-haiku-4-5');
+    await flushMicrotasks();
+    const assistantId = useWorkspaceStore.getState().topics[topicId].messageIds[1];
+
+    useWorkspaceStore.getState().insertTopicMessageAsLinkedContent(assistantId);
+
+    expect(insertResponseBlock).toHaveBeenCalledWith(
+      {
+        topicId,
+        responseId: assistantId,
+        prompt: 'напиши опис',
+        createdAt: expect.any(String),
+        model: 'claude-haiku-4-5',
+      },
+      [{ type: 'paragraph', content: [{ type: 'text', text: 'Здраво, свете' }] }],
+    );
+    expect(run).toHaveBeenCalled();
+  });
+});
