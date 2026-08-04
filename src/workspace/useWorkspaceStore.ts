@@ -26,7 +26,7 @@ import {
   markValuesStaleForAsset,
   revokeApproval,
 } from './data/values';
-import type { FieldValue, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
+import type { FieldDefinition, FieldValue, FieldValueType, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
 
 type ExtractionSource = Omit<Extract<ValueSource, { kind: 'ai_extraction' }>, 'kind'>;
 /** Which organization / project / phase / document a value is being authored at. */
@@ -80,6 +80,22 @@ type WorkspaceActions = {
   duplicateTopic: (topicId: string) => void;
   reorderTopic: (topicId: string, toIndex: number) => void;
   deleteTopic: (topicId: string) => void;
+
+  /* nominal data field definitions (Nominal Data brief §12: add/rename/delete/reorder row) */
+  /** Ad hoc field creation. Returns '' and does nothing on a duplicate key within the same scope type. */
+  addFieldDefinition: (input: {
+    key: string;
+    sectionKey: string;
+    scopeType?: ScopeType;
+    valueType?: FieldValueType;
+    namespace?: string;
+    required?: boolean;
+  }) => string;
+  renameFieldDefinitionKey: (fieldId: string, key: string) => void;
+  /** Removes the definition and every value recorded against it. */
+  deleteFieldDefinition: (fieldId: string) => void;
+  /** Reorders within the definition's own section. */
+  reorderFieldDefinition: (fieldId: string, toIndex: number) => void;
 
   /* nominal data values (task brief §2) */
   setFieldValue: (fieldId: string, scope: ValueScope, value: FieldValue) => void;
@@ -668,6 +684,87 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
         documents,
         activeTopicId: s.activeTopicId === topicId ? null : s.activeTopicId,
       };
+    });
+  },
+
+  /* ---------------- nominal data field definitions ---------------- */
+
+  addFieldDefinition(input) {
+    const state = get();
+    const key = input.key.trim();
+    if (key === '') return '';
+    const scopeType = input.scopeType ?? 'project';
+    // Duplicate-key validation (brief §12): a key must be unique among fields
+    // authored at the same scope type, so `{{key}}` resolution stays unambiguous.
+    const duplicate = Object.values(state.fieldDefinitions).some(
+      (d) => d.key === key && d.scopeType === scopeType,
+    );
+    if (duplicate) return '';
+
+    const siblingCount = Object.values(state.fieldDefinitions).filter(
+      (d) => d.sectionKey === input.sectionKey,
+    ).length;
+    const definition: FieldDefinition = {
+      id: `field-${newId()}`,
+      packId: '', // user-created, not pack-supplied
+      key,
+      sectionKey: input.sectionKey,
+      order: siblingCount,
+      valueType: input.valueType ?? 'text',
+      scopeType,
+      required: input.required ?? false,
+      namespace: input.namespace,
+      ruleIds: [],
+    };
+    set((s) => ({ fieldDefinitions: { ...s.fieldDefinitions, [definition.id]: definition } }));
+    return definition.id;
+  },
+
+  renameFieldDefinitionKey(fieldId, key) {
+    const trimmed = key.trim();
+    if (trimmed === '') return;
+    set((s) => {
+      const definition = s.fieldDefinitions[fieldId];
+      if (!definition) return s;
+      const duplicate = Object.values(s.fieldDefinitions).some(
+        (d) => d.id !== fieldId && d.key === trimmed && d.scopeType === definition.scopeType,
+      );
+      if (duplicate) return s;
+      return {
+        fieldDefinitions: { ...s.fieldDefinitions, [fieldId]: { ...definition, key: trimmed } },
+      };
+    });
+  },
+
+  deleteFieldDefinition(fieldId) {
+    set((s) => {
+      if (!s.fieldDefinitions[fieldId]) return s;
+      const fieldDefinitions = { ...s.fieldDefinitions };
+      delete fieldDefinitions[fieldId];
+      // A value with no definition behind it is orphaned data, not a record
+      // worth keeping — drop it along with the field it belonged to.
+      const fieldValues = Object.fromEntries(
+        Object.entries(s.fieldValues).filter(([, v]) => v.fieldId !== fieldId),
+      );
+      return { fieldDefinitions, fieldValues };
+    });
+  },
+
+  reorderFieldDefinition(fieldId, toIndex) {
+    set((s) => {
+      const definition = s.fieldDefinitions[fieldId];
+      if (!definition) return s;
+      const siblings = Object.values(s.fieldDefinitions)
+        .filter((d) => d.sectionKey === definition.sectionKey)
+        .sort((a, b) => a.order - b.order);
+      const from = siblings.findIndex((d) => d.id === fieldId);
+      if (from === -1) return s;
+      const reordered = moveInArray(siblings, from, toIndex);
+      const fieldDefinitions = { ...s.fieldDefinitions };
+      reordered.forEach((d, index) => {
+        fieldDefinitions[d.id] = { ...d, order: index };
+      });
+      return { fieldDefinitions };
     });
   },
 

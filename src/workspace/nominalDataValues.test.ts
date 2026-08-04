@@ -484,3 +484,75 @@ describe('workspace store value actions', () => {
     expect(useWorkspaceStore.getState().fieldValues).toBe(before);
   });
 });
+
+/* ------------------------------------------------------------------ */
+/* Field definition CRUD (Nominal Data brief §12: add/rename/delete/reorder) */
+/* ------------------------------------------------------------------ */
+
+describe('workspace store field definition actions', () => {
+  beforeEach(() => {
+    useWorkspaceStore.getState().replaceWorkspace(createEmptyWorkspace('Тест'));
+  });
+
+  it('adds a field with generated id, defaulting to project scope and text type', () => {
+    const store = useWorkspaceStore.getState();
+    const id = store.addFieldDefinition({ key: 'Град', sectionKey: 'project' });
+    expect(id).not.toBe('');
+    const definition = useWorkspaceStore.getState().fieldDefinitions[id];
+    expect(definition).toMatchObject({ key: 'Град', sectionKey: 'project', scopeType: 'project', valueType: 'text' });
+  });
+
+  it('rejects a duplicate key within the same scope type', () => {
+    const store = useWorkspaceStore.getState();
+    store.addFieldDefinition({ key: 'Град', sectionKey: 'project' });
+    const secondId = store.addFieldDefinition({ key: 'Град', sectionKey: 'project' });
+    expect(secondId).toBe('');
+    expect(Object.keys(useWorkspaceStore.getState().fieldDefinitions)).toHaveLength(1);
+  });
+
+  it('allows the same key at a different scope type', () => {
+    const store = useWorkspaceStore.getState();
+    store.addFieldDefinition({ key: 'Град', sectionKey: 'project', scopeType: 'project' });
+    const id = store.addFieldDefinition({ key: 'Град', sectionKey: 'project', scopeType: 'document' });
+    expect(id).not.toBe('');
+  });
+
+  it('renames a key, rejecting a rename that collides with a sibling', () => {
+    const store = useWorkspaceStore.getState();
+    const a = store.addFieldDefinition({ key: 'Град', sectionKey: 'project' });
+    const b = store.addFieldDefinition({ key: 'Улица', sectionKey: 'project' });
+
+    store.renameFieldDefinitionKey(b, 'Насеље');
+    expect(useWorkspaceStore.getState().fieldDefinitions[b].key).toBe('Насеље');
+
+    store.renameFieldDefinitionKey(b, 'Град');
+    // Would collide with `a` — rename rejected, previous key kept.
+    expect(useWorkspaceStore.getState().fieldDefinitions[b].key).toBe('Насеље');
+    expect(useWorkspaceStore.getState().fieldDefinitions[a].key).toBe('Град');
+  });
+
+  it('deletes a field and every value recorded against it', () => {
+    const store = useWorkspaceStore.getState();
+    const id = store.addFieldDefinition({ key: 'Град', sectionKey: 'project' });
+    store.setFieldValue(id, { scopeType: 'project', scopeId: 'p1' }, { type: 'text', text: 'Београд' });
+    expect(Object.values(useWorkspaceStore.getState().fieldValues)).toHaveLength(1);
+
+    store.deleteFieldDefinition(id);
+    expect(useWorkspaceStore.getState().fieldDefinitions[id]).toBeUndefined();
+    expect(Object.values(useWorkspaceStore.getState().fieldValues)).toHaveLength(0);
+  });
+
+  it('reorders fields within their own section only', () => {
+    const store = useWorkspaceStore.getState();
+    const a = store.addFieldDefinition({ key: 'A', sectionKey: 'project' });
+    const b = store.addFieldDefinition({ key: 'B', sectionKey: 'project' });
+    const c = store.addFieldDefinition({ key: 'C', sectionKey: 'plans' });
+
+    store.reorderFieldDefinition(b, 0);
+    const state = useWorkspaceStore.getState().fieldDefinitions;
+    expect(state[b].order).toBe(0);
+    expect(state[a].order).toBe(1);
+    // A field in a different section is untouched by the reorder.
+    expect(state[c].order).toBe(0);
+  });
+});

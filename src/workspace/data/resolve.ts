@@ -51,7 +51,8 @@ export type EffectiveValue = {
   text: string;
 };
 
-function scopeIdFor(chain: ScopeChain, scope: ScopeType): string | undefined {
+/** Which id in the chain a given scope type resolves to, if any. */
+export function scopeIdFor(chain: ScopeChain, scope: ScopeType): string | undefined {
   switch (scope) {
     case 'organization':
       return chain.organizationId;

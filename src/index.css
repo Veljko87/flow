@@ -246,6 +246,36 @@ button:focus-visible,
   opacity: 1;
 }
 
+/*
+  Status badge (Nominal Data brief §2.1). Restrained and monochrome by
+  default — colour is reserved for `conflicted` and `stale`, the two statuses
+  that read as a problem rather than a stage of work.
+*/
+.badge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 3px;
+  padding: 1px 5px;
+  font-size: 9px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  background: var(--panel-raised);
+  border: 1px solid var(--border-subtle);
+  white-space: nowrap;
+}
+
+.badge-danger {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.badge-warning {
+  color: var(--warning);
+  border-color: var(--warning);
+}
+
 /* ---- document page ------------------------------------------------------ */
 
 /*

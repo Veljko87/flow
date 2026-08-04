@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AlertTriangle, X } from 'lucide-react';
 import type { Editor } from '@tiptap/core';
+import { NominalDataSheet } from './components/NominalDataSheet';
 import { ProjectNav } from './components/ProjectNav';
 import { ResizablePanel } from './components/ResizablePanel';
 import { RightPanel } from './components/RightPanel';
@@ -8,8 +9,6 @@ import { DocumentEditor } from './editor/DocumentEditor';
 import { EditorToolbar } from './editor/EditorToolbar';
 import { printDocument } from './editor/printDocument';
 import { startWorkspacePersistence, useWorkspaceStore } from './useWorkspaceStore';
-import { fieldLabel } from './data/sections';
-import { fieldValueToText } from './data/types';
 import type { FlowDocument } from './schema';
 
 /**
@@ -135,63 +134,12 @@ export function WorkspaceShell() {
 /* ------------------------------------------------------------------ */
 
 function LeftPanel() {
-  const definitions = useWorkspaceStore((s) => s.fieldDefinitions);
-  const values = useWorkspaceStore((s) => s.fieldValues);
-
-  /**
-   * Read-only preview until commit 4 builds the real DATA sheet with sections,
-   * status badges, and the source popover. It joins each definition to its
-   * scoped value so the panel reflects the v2 model rather than the flat rows
-   * it used to read.
-   */
-  const fields = Object.values(definitions)
-    .sort((a, b) => a.order - b.order)
-    .map((definition) => {
-      const value = Object.values(values).find((v) => v.fieldId === definition.id);
-      return {
-        id: definition.id,
-        key: definition.key,
-        namespace: definition.namespace,
-        label: fieldLabel(definition),
-        display: value ? fieldValueToText(value.value) : '',
-      };
-    });
-
   return (
     <div className="flex h-full flex-col overflow-hidden">
       <ProjectNav />
 
       <div className="panel mx-3 mb-3 flex min-h-0 flex-1 flex-col overflow-hidden">
-        <div className="flex shrink-0 items-center justify-between border-b border-(--border-subtle) px-2.5 py-2">
-          <span className="text-[12px] font-medium text-ink">Nominal Data</span>
-          <span className="font-mono text-[9px] text-ink-3">{fields.length}</span>
-        </div>
-
-        <div className="thin-scroll min-h-0 flex-1 overflow-y-auto p-1.5">
-          {fields.length === 0 ? (
-            <p className="p-2 text-[11px] text-ink-3">
-              No project data yet. The editable data sheet — rows, rules, drag
-              handles, and search — is built in Task C.
-            </p>
-          ) : (
-            <div className="flex flex-col gap-0.5">
-              {fields.map((field) => (
-                <div key={field.id} className="flex items-center gap-1">
-                  <div
-                    className="field truncate !py-1"
-                    style={{ flexBasis: '38%' }}
-                    title={field.namespace ? `${field.namespace}:${field.key}` : field.key}
-                  >
-                    {field.label}
-                  </div>
-                  <div className="field truncate !py-1" style={{ flexBasis: '62%' }} title={field.display}>
-                    {field.display}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
+        <NominalDataSheet />
       </div>
     </div>
   );
