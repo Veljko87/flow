@@ -304,9 +304,16 @@ describe('load order and persistence', () => {
       }),
     );
     const loaded = loadInitialWorkspace();
-    const fields = Object.values(loaded.nominalData);
-    expect(fields).toHaveLength(1);
-    expect(fields[0].key).toBe('Град');
+    const definitions = Object.values(loaded.fieldDefinitions);
+    expect(definitions).toHaveLength(1);
+    expect(definitions[0].key).toBe('Град');
+
+    // AC 1: no value may exist without a source.
+    const values = Object.values(loaded.fieldValues);
+    expect(values).toHaveLength(1);
+    expect(values[0].sourceHistory[0].kind).toBe('manual');
+    expect(values[0].status).toBe('draft');
+    expect(values[0].approval.state).toBe('unapproved');
   });
 
   it('starts a clean workspace when nothing is stored', () => {

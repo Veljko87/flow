@@ -15,6 +15,7 @@ import type {
   WorkspaceState,
 } from './schema';
 import { migrateFromPhase1, parseWorkspace, PHASE_1_STORAGE_KEY } from './migrate';
+import { needsMigration, runMigrations } from './migrations';
 
 export const WORKSPACE_STORAGE_KEY = 'fluxdoc-workspace';
 
@@ -94,12 +95,40 @@ function readJson(key: string): unknown {
  */
 export function loadInitialWorkspace(): WorkspaceState {
   const existing = readJson(WORKSPACE_STORAGE_KEY);
-  if (existing !== null) return parseWorkspace(existing).workspace;
+  if (existing !== null) return upgradeAndParse(existing);
 
   const legacy = readJson(PHASE_1_STORAGE_KEY);
   if (legacy !== null) return migrateFromPhase1(legacy).workspace;
 
   return createEmptyWorkspace();
+}
+
+/**
+ * Run any pending schema migrations, then validate.
+ *
+ * The pre-migration blob is archived verbatim before the upgrade. The v1 → v2
+ * migration is forward-only (see `migrations.ts`), so the archive is the only
+ * route back — without it an upgrade would be an irreversible rewrite of the
+ * user's saved work, which spec §24 forbids.
+ */
+export function upgradeAndParse(raw: unknown): WorkspaceState {
+  if (!needsMigration(raw)) return parseWorkspace(raw).workspace;
+
+  const { state, applied, notes } = runMigrations(raw);
+  const { workspace } = parseWorkspace(state);
+  // A recovered workspace already carries its own archive; don't overwrite it.
+  if (workspace.legacyArchive === null) {
+    workspace.legacyArchive = {
+      sourceKey: WORKSPACE_STORAGE_KEY,
+      archivedAt: new Date().toISOString(),
+      payload: raw,
+      summary:
+        `Your saved data was upgraded to schema v${applied[applied.length - 1] ?? '?'}. ` +
+        `${notes.join(' ')} The previous version is kept unchanged in case anything looks wrong.`,
+      acknowledged: false,
+    };
+  }
+  return workspace;
 }
 
 /* ------------------------------------------------------------------ */
@@ -628,10 +657,17 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
 export function serializeWorkspace(store: WorkspaceStore): WorkspaceState {
   const picked: WorkspaceState = {
     schemaVersion: store.schemaVersion,
+    organizations: store.organizations,
+    activeOrganizationId: store.activeOrganizationId,
     projects: store.projects,
     phases: store.phases,
     documents: store.documents,
-    nominalData: store.nominalData,
+    fieldDefinitions: store.fieldDefinitions,
+    fieldValues: store.fieldValues,
+    individuals: store.individuals,
+    plans: store.plans,
+    assets: store.assets,
+    localUser: store.localUser,
     rules: store.rules,
     topics: store.topics,
     messages: store.messages,

@@ -1,4 +1,18 @@
 import { z } from 'zod';
+import {
+  assetSchema,
+  fieldDefinitionSchema,
+  individualSchema,
+  localUserSchema,
+  organizationSchema,
+  planSchema,
+  scopedFieldValueSchema,
+  DEFAULT_LOCAL_USER,
+} from './data/types';
+import type { Organization } from './data/types';
+
+/** The v2 data model lives in `./data/types`; re-exported so consumers have one import. */
+export * from './data/types';
 
 /**
  * Phase 2A workspace state — the document-first replacement for the node-graph
@@ -17,7 +31,12 @@ import { z } from 'zod';
  * `unknown`, which keeps them type-safe at the boundary.
  */
 
-export const WORKSPACE_SCHEMA_VERSION = 1;
+/**
+ * v1 → v2: Nominal Data splits into `fieldDefinitions` + `fieldValues`, gains
+ * status/approval/source, and an organization tier appears above projects.
+ * `src/workspace/migrations.ts` upgrades persisted v1 blobs.
+ */
+export const WORKSPACE_SCHEMA_VERSION = 2;
 
 /** Local id helper — kept here so this module doesn't import canvas code. */
 export const newId = (): string =>
@@ -77,6 +96,8 @@ export const DEFAULT_DOCUMENT_SETTINGS: DocumentSettings = {
 
 export const projectSchema = z.looseObject({
   id: z.string(),
+  /** Owning organization (v2). Optional so v1 blobs still parse before upgrade. */
+  organizationId: z.string().optional(),
   name: z.string(),
   /** Project-level system prompt injected into every chat surface (spec §6). */
   aiInstructions: z.string(),
@@ -132,21 +153,20 @@ export type FlowDocument = z.infer<typeof flowDocumentSchema>;
 /* Nominal Data + Rules                                                */
 /* ------------------------------------------------------------------ */
 
-export const nominalDataFieldSchema = z.looseObject({
-  /**
-   * Stable id. Live document tokens bind to this, NOT to `key` — renaming a
-   * key must not orphan tokens (spec §13).
-   */
+/**
+ * The v1 flat Nominal Data row, kept only so the v1 → v2 migration has a name
+ * for what it reads. Nothing in the live application produces it.
+ */
+export const legacyNominalDataFieldSchema = z.looseObject({
   id: z.string(),
   projectId: z.string(),
   key: z.string(),
   value: z.string(),
-  /** Optional namespace for `{{NAMESPACE:key}}` resolution (Phase 1 semantics). */
   namespace: z.string().optional(),
   order: z.number(),
   ruleIds: z.array(z.string()),
 });
-export type NominalDataField = z.infer<typeof nominalDataFieldSchema>;
+export type LegacyNominalDataField = z.infer<typeof legacyNominalDataFieldSchema>;
 
 export const ruleStatusSchema = z.enum(['idle', 'valid', 'error']);
 export type RuleStatus = z.infer<typeof ruleStatusSchema>;
@@ -319,10 +339,22 @@ export type LegacyArchive = z.infer<typeof legacyArchiveSchema>;
 
 export const workspaceStateSchema = z.looseObject({
   schemaVersion: z.number().int().min(1),
+  /** Organization tier (v2) — individuals and plans are shared across projects. */
+  organizations: z.record(z.string(), organizationSchema),
+  activeOrganizationId: z.string(),
   projects: z.record(z.string(), projectSchema),
   phases: z.record(z.string(), phaseSchema),
   documents: z.record(z.string(), flowDocumentSchema),
-  nominalData: z.record(z.string(), nominalDataFieldSchema),
+  /** Nominal Data v2: what a field is… */
+  fieldDefinitions: z.record(z.string(), fieldDefinitionSchema),
+  /** …and what it holds, per scope, with status/approval/source. */
+  fieldValues: z.record(z.string(), scopedFieldValueSchema),
+  individuals: z.record(z.string(), individualSchema),
+  plans: z.record(z.string(), planSchema),
+  /** Asset metadata; bytes live in IndexedDB (commit 5). */
+  assets: z.record(z.string(), assetSchema),
+  /** Stub actor for the audit trail — see `localUserSchema`. */
+  localUser: localUserSchema,
   rules: z.record(z.string(), ruleSchema),
   topics: z.record(z.string(), topicSchema),
   messages: z.record(z.string(), chatMessageSchema),
@@ -362,10 +394,16 @@ export function createPhase(projectId: string, name: string, order: number): Pha
   return { id: `phase-${newId()}`, projectId, name, documentIds: [], order };
 }
 
-/** A brand-new workspace: one project, one phase, one empty document. */
+export function createOrganization(name = 'My Organization'): Organization {
+  return { id: `org-${newId()}`, name, projectIds: [], individualIds: [], planIds: [] };
+}
+
+/** A brand-new workspace: one organization, one project, one phase, one document. */
 export function createEmptyWorkspace(projectName = 'Untitled Project'): WorkspaceState {
+  const organization = createOrganization();
   const project: Project = {
     id: `proj-${newId()}`,
+    organizationId: organization.id,
     name: projectName,
     aiInstructions: '',
     aiInstructionsEnabled: false,
@@ -381,13 +419,21 @@ export function createEmptyWorkspace(projectName = 'Untitled Project'): Workspac
   project.phaseIds = [phase.id];
   project.activePhaseId = phase.id;
   project.activeDocumentId = document.id;
+  organization.projectIds = [project.id];
 
   return {
     schemaVersion: WORKSPACE_SCHEMA_VERSION,
+    organizations: { [organization.id]: organization },
+    activeOrganizationId: organization.id,
     projects: { [project.id]: project },
     phases: { [phase.id]: phase },
     documents: { [document.id]: document },
-    nominalData: {},
+    fieldDefinitions: {},
+    fieldValues: {},
+    individuals: {},
+    plans: {},
+    assets: {},
+    localUser: { ...DEFAULT_LOCAL_USER },
     rules: {},
     topics: {},
     messages: {},

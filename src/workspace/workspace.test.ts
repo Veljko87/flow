@@ -39,7 +39,7 @@ describe('workspace schema', () => {
 
   it('rejects a workspace missing a required collection', () => {
     const ws = createEmptyWorkspace() as Record<string, unknown>;
-    delete ws.nominalData;
+    delete ws.fieldValues;
     expect(workspaceStateSchema.safeParse(ws).success).toBe(false);
   });
 
@@ -130,11 +130,14 @@ describe('migrateFromPhase1', () => {
       },
     };
     const { workspace, stats } = migrateFromPhase1(raw);
-    const fields = Object.values(workspace.nominalData);
+    const definitions = Object.values(workspace.fieldDefinitions);
     expect(stats.fields).toBe(2);
-    expect(fields.map((f) => f.key).sort()).toEqual(['Град', 'Инвеститор']);
-    expect(fields[0].namespace).toBe('МЕТА / META');
-    expect(fields.find((f) => f.key === 'Град')?.value).toBe('Београд');
+    expect(definitions.map((f) => f.key).sort()).toEqual(['Град', 'Инвеститор']);
+    expect(definitions[0].namespace).toBe('МЕТА / META');
+
+    const grad = definitions.find((f) => f.key === 'Град');
+    const value = Object.values(workspace.fieldValues).find((v) => v.fieldId === grad?.id);
+    expect(value?.value).toEqual({ type: 'text', text: 'Београд' });
   });
 
   it('skips blank keys but keeps blank values', () => {
@@ -147,10 +150,11 @@ describe('migrateFromPhase1', () => {
         edges: [],
       },
     };
-    const fields = Object.values(migrateFromPhase1(raw).workspace.nominalData);
-    expect(fields).toHaveLength(1);
-    expect(fields[0].key).toBe('Area');
-    expect(fields[0].value).toBe('');
+    const { workspace } = migrateFromPhase1(raw);
+    const definitions = Object.values(workspace.fieldDefinitions);
+    expect(definitions).toHaveLength(1);
+    expect(definitions[0].key).toBe('Area');
+    expect(Object.values(workspace.fieldValues)[0].value).toEqual({ type: 'text', text: '' });
   });
 
   it('converts Document nodes and preserves their template content losslessly', () => {

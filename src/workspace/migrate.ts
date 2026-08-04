@@ -7,11 +7,14 @@ import {
   WORKSPACE_SCHEMA_VERSION,
   workspaceStateSchema,
 } from './schema';
+import { LOCAL_USER_ID } from './data/types';
+import { FALLBACK_SECTION_KEY } from './data/sections';
 import type {
+  FieldDefinition,
   FlowDocument,
   LegacyArchive,
-  NominalDataField,
   Phase,
+  ScopedFieldValue,
   WorkspaceState,
 } from './schema';
 
@@ -26,7 +29,7 @@ import type {
  * of a user's graph is worse than an honest archive: converted entities are
  * only those with an unambiguous document-first meaning.
  *
- *   data node rows        → NominalDataField[]   (namespace preserved)
+ *   data node rows        → FieldDefinition + ScopedFieldValue  (namespace kept)
  *   document node         → FlowDocument         (settings + raw template kept)
  *   group node            → Phase                (membership via Batch E memberIds)
  *   everything else       → legacyArchive        (verbatim)
@@ -191,7 +194,18 @@ export function migrateFromPhase1(raw: unknown, projectName = 'FluxDoc Project')
 
   /* ---------------- Nominal Data ---------------- */
 
-  const fields: NominalDataField[] = [];
+  /**
+   * Emits the v2 split directly rather than v1 rows + a follow-up migration:
+   * a canvas being converted today has no reason to be born obsolete.
+   *
+   * Every value gets a `manual` source and `draft` status — the same honest
+   * backfill `migrations.ts` applies. A canvas row is data someone typed; it is
+   * not evidence that anyone verified or approved it.
+   */
+  const definitions: FieldDefinition[] = [];
+  const values: ScopedFieldValue[] = [];
+  const migratedAt = new Date().toISOString();
+
   for (const node of dataNodes) {
     const namespace = asString(node.data?.namespace).trim();
     const rows = Array.isArray(node.data?.rows) ? node.data.rows : [];
@@ -199,14 +213,34 @@ export function migrateFromPhase1(raw: unknown, projectName = 'FluxDoc Project')
       if (!isRecord(row)) continue;
       const key = asString(row.key).trim();
       if (key === '') continue;
-      fields.push({
+
+      const definition: FieldDefinition = {
         id: `field-${newId()}`,
-        projectId,
+        packId: '',
         key,
-        value: asString(row.value),
+        sectionKey: FALLBACK_SECTION_KEY,
+        order: definitions.length,
+        valueType: 'text',
+        scopeType: 'project',
+        required: false,
         namespace: namespace || undefined,
-        order: fields.length,
         ruleIds: [],
+      };
+      definitions.push(definition);
+
+      values.push({
+        id: `val-${definition.id}`,
+        fieldId: definition.id,
+        scopeType: 'project',
+        scopeId: projectId,
+        value: { type: 'text', text: asString(row.value) },
+        status: 'draft',
+        approval: { state: 'unapproved' },
+        sourceHistory: [
+          { kind: 'manual', enteredByUserId: LOCAL_USER_ID, enteredAt: migratedAt },
+        ],
+        createdAt: migratedAt,
+        updatedAt: migratedAt,
       });
     }
   }
@@ -249,7 +283,8 @@ export function migrateFromPhase1(raw: unknown, projectName = 'FluxDoc Project')
     projects: { [projectId]: project },
     phases: Object.fromEntries(keptPhases.map((p) => [p.id, p])),
     documents: Object.fromEntries(documents.map((d) => [d.id, d])),
-    nominalData: Object.fromEntries(fields.map((f) => [f.id, f])),
+    fieldDefinitions: Object.fromEntries(definitions.map((f) => [f.id, f])),
+    fieldValues: Object.fromEntries(values.map((v) => [v.id, v])),
     legacyArchive: archive,
   };
 
@@ -258,7 +293,7 @@ export function migrateFromPhase1(raw: unknown, projectName = 'FluxDoc Project')
     migrated: hasConvertible || archive !== null,
     stats: {
       documents: documents.length,
-      fields: fields.length,
+      fields: definitions.length,
       phases: keptPhases.length,
       archivedNodes: archivedNodes.length,
     },
