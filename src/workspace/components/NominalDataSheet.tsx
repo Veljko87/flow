@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, FolderInput, Plus, Search, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, FolderInput, GripVertical, Plus, Search, Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import { FALLBACK_SECTION_KEY, fieldLabel, getSections, sectionLabel } from '../data/sections';
+import { NOMINAL_DATA_DRAG_MIME, serializeNominalDataDragPayload } from '../data/nominalDataDrag';
 import { indexValuesByField, resolveField, scopeIdFor } from '../data/resolve';
 import type { ScopeChain } from '../data/resolve';
 import { matchesDataViewFilter } from '../data/dashboard';
@@ -250,8 +251,30 @@ function FieldRow({
 
   const editable = scopeId !== undefined;
 
+  const dragHandleTitle = `Drag to insert a live reference (hold Alt to insert "${effective.text || '—'}" as text instead)`;
+
   return (
     <div className="row group !cursor-default">
+      <div
+        className="row-action flex shrink-0 cursor-grab items-center"
+        title={dragHandleTitle}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData(
+            NOMINAL_DATA_DRAG_MIME,
+            serializeNominalDataDragPayload({
+              fieldId: definition.id,
+              namespace: definition.namespace ?? '',
+              key: definition.key,
+              currentValueText: effective.text,
+            }),
+          );
+        }}
+      >
+        <GripVertical size={10} />
+      </div>
+
       <div className="row-action flex shrink-0 flex-col">
         <button
           className="icon-btn !p-0"

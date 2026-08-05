@@ -6,6 +6,7 @@ import { NonPrintingChars } from './nonPrintingChars';
 import { mmToPx, pageDimensions } from './pageDimensions';
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import { RESPONSE_DRAG_MIME } from '../components/TopicChatView';
+import { NOMINAL_DATA_DRAG_MIME, parseNominalDataDragPayload } from '../data/nominalDataDrag';
 import type { FlowDocument } from '../schema';
 
 /**
@@ -38,8 +39,8 @@ type DocumentEditorProps = {
 export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorProps) {
   const updateDocumentContent = useWorkspaceStore((s) => s.updateDocumentContent);
   const insertTopicMessageAtPosition = useWorkspaceStore((s) => s.insertTopicMessageAtPosition);
-  /** Drag-over affordance (§13: "valid targets receive a thin blue outline"). */
-  const [responseDragOver, setResponseDragOver] = useState(false);
+  /** Drag-over affordance (§13: "valid targets receive a thin blue outline") — shared by both accepted drag sources. */
+  const [pageDragOver, setPageDragOver] = useState(false);
 
   /** Latest doc id in a ref so the debounced save never writes to a stale document. */
   const docIdRef = useRef(doc.id);
@@ -140,25 +141,50 @@ export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorP
   // — it reads the captured ref, never the (possibly destroyed) editor.
   useEffect(() => flushPending, [flushPending]);
 
-  // Dragging a Topic Chat response onto the page (§16/§13). Only a drag
-  // carrying the response payload is accepted — anything else (a native file,
-  // plain text from elsewhere) falls through to the browser's own handling,
-  // which is what "invalid targets are visibly rejected" means here: no
-  // outline, no custom drop behaviour.
-  const onResponseDragOver = useCallback((e: React.DragEvent) => {
-    if (!e.dataTransfer.types.includes(RESPONSE_DRAG_MIME)) return;
+  // Dragging a Topic Chat response, or a Nominal Data field, onto the page
+  // (§16/§13). Only a drag carrying one of these two payloads is accepted —
+  // anything else (a native file, plain text from elsewhere) falls through
+  // to the browser's own handling, which is what "invalid targets are
+  // visibly rejected" means here: no outline, no custom drop behaviour.
+  const onPageDragOver = useCallback((e: React.DragEvent) => {
+    if (!e.dataTransfer.types.includes(RESPONSE_DRAG_MIME) && !e.dataTransfer.types.includes(NOMINAL_DATA_DRAG_MIME)) return;
     e.preventDefault();
     e.dataTransfer.dropEffect = 'copy';
-    setResponseDragOver(true);
+    setPageDragOver(true);
   }, []);
 
-  const onResponseDragLeave = useCallback(() => setResponseDragOver(false), []);
+  const onPageDragLeave = useCallback(() => setPageDragOver(false), []);
 
-  const onResponseDrop = useCallback(
+  const onPageDrop = useCallback(
     (e: React.DragEvent) => {
+      setPageDragOver(false);
+      if (!editor || editor.isDestroyed) return;
+
+      const fieldPayloadRaw = e.dataTransfer.getData(NOMINAL_DATA_DRAG_MIME);
+      const fieldPayload = fieldPayloadRaw === '' ? null : parseNominalDataDragPayload(fieldPayloadRaw);
+      if (fieldPayload) {
+        e.preventDefault();
+        const coords = editor.view.posAtCoords({ left: e.clientX, top: e.clientY });
+        const pos = coords ? coords.pos : editor.state.doc.content.size;
+        // Default: a live reference token (spec §13's stated default).
+        // Alt held during the drop: the current value as plain, editable text.
+        if (e.altKey) {
+          editor.chain().focus().insertContentAt(pos, fieldPayload.currentValueText).run();
+        } else {
+          editor
+            .chain()
+            .focus()
+            .insertContentAt(pos, {
+              type: 'nominalDataToken',
+              attrs: { fieldId: fieldPayload.fieldId, namespace: fieldPayload.namespace, key: fieldPayload.key, mode: 'live' },
+            })
+            .run();
+        }
+        return;
+      }
+
       const messageId = e.dataTransfer.getData(RESPONSE_DRAG_MIME);
-      setResponseDragOver(false);
-      if (messageId === '' || !editor || editor.isDestroyed) return;
+      if (messageId === '') return;
       e.preventDefault();
       const coords = editor.view.posAtCoords({ left: e.clientX, top: e.clientY });
       const pos = coords ? coords.pos : editor.state.doc.content.size;
@@ -185,7 +211,7 @@ export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorP
         }}
       >
         <div
-          className={`page flow-page ${responseDragOver ? 'ring-2 ring-(--accent-border)' : ''}`}
+          className={`page flow-page ${pageDragOver ? 'ring-2 ring-(--accent-border)' : ''}`}
           style={{
             width,
             // A real sheet, not a card that hugs its content. Content beyond one
@@ -197,9 +223,9 @@ export function DocumentEditor({ document: doc, onEditorReady }: DocumentEditorP
             paddingBottom: mmToPx(margins.bottom),
             paddingLeft: mmToPx(margins.left),
           }}
-          onDragOver={onResponseDragOver}
-          onDragLeave={onResponseDragLeave}
-          onDrop={onResponseDrop}
+          onDragOver={onPageDragOver}
+          onDragLeave={onPageDragLeave}
+          onDrop={onPageDrop}
         >
           <EditorContent editor={editor} />
         </div>

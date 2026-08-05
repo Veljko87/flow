@@ -177,3 +177,10 @@ Real projects produce documents in consecutive phases (e.g., ИДР → ПГД �
 - Cyrillic is not an edge case — test data and presets use it throughout.
 - Never mock the reactive engine or the placeholder resolver "for now" — they are the product. Split a phase before stubbing them.
 - Unit tests required for: propagation engine, placeholder resolver, function packs, filename builder.
+
+## Completion rule
+Never report a UI feature as complete based on code you wrote.
+A feature is complete only when a test exercises the user-facing
+interaction and fails if the handler is removed.
+If you cannot test it, say "implemented, unverified" and state
+exactly what needs manual checking.

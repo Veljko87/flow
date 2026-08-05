@@ -4,6 +4,7 @@ import { useWorkspaceStore } from '../useWorkspaceStore';
 import type { ChatStreamStatus } from '../useWorkspaceStore';
 import type { TableMessageContent } from '../data/topicChat';
 import type { ChatMessage, Topic } from '../schema';
+import { usePromptDropTarget } from '../usePromptDropTarget';
 
 /**
  * Topic Chat (Phase 2A §16) — the chat and generation workspace for one
@@ -51,6 +52,8 @@ export function TopicChatView({ topic }: { topic: Topic }) {
   const [asTable, setAsTable] = useState(false);
   const [useGlobalKnowledge, setUseGlobalKnowledge] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const promptRef = useRef<HTMLTextAreaElement>(null);
+  const promptDrop = usePromptDropTarget(promptRef, setPrompt);
 
   // §21: "show the active source list before execution" — the checkbox's own
   // tooltip is that list, so a user can see exactly what "on" means right now.
@@ -105,12 +108,18 @@ export function TopicChatView({ topic }: { topic: Topic }) {
       </div>
 
       <div className="shrink-0 border-t border-(--border-subtle) p-2">
-        <div className="rounded-lg border border-(--border-default) bg-(--input-background) p-2">
+        <div
+          className={`rounded-lg border border-(--border-default) bg-(--input-background) p-2 ${promptDrop.dragOver ? 'ring-2 ring-(--accent-border)' : ''}`}
+        >
           <textarea
+            ref={promptRef}
             className="min-h-[64px] w-full resize-none bg-transparent text-[11.5px] text-ink outline-none placeholder:text-ink-4"
-            placeholder={asTable ? 'Describe the table to generate…' : 'Ask Topic Chat… (Ctrl/Cmd+Enter to send)'}
+            placeholder={asTable ? 'Describe the table to generate…' : 'Ask Topic Chat… (Ctrl/Cmd+Enter to send) — drag a Nominal Data field in'}
             value={prompt}
             onChange={(e) => setPrompt(e.target.value)}
+            onDragOver={promptDrop.onDragOver}
+            onDragLeave={promptDrop.onDragLeave}
+            onDrop={promptDrop.onDrop}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) {
                 e.preventDefault();
