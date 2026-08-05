@@ -67,7 +67,7 @@ export function evaluateFormula(
       `"use strict"; return (${expr});`,
     ) as (...args: unknown[]) => unknown;
   } catch (err) {
-    throw new Error(err instanceof Error ? err.message : 'Invalid expression');
+    throw new Error(err instanceof Error ? err.message : 'Invalid expression', { cause: err });
   }
   const result = fn(
     ...names.map((n) => vars[n]),
