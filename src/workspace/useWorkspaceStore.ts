@@ -151,6 +151,8 @@ type WorkspaceActions = {
   deleteFieldDefinition: (fieldId: string) => void;
   /** Reorders within the definition's own section. */
   reorderFieldDefinition: (fieldId: string, toIndex: number) => void;
+  /** Moves a field to a different section (audit B3), appended at the end of its new section's order. No-op if the field is already there. */
+  moveFieldDefinitionToSection: (fieldId: string, sectionKey: string) => void;
 
   /**
    * Records an uploaded image as both an `Asset` (metadata — bytes already
@@ -1609,6 +1611,20 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
         fieldDefinitions[d.id] = { ...d, order: index };
       });
       return { fieldDefinitions };
+    });
+  },
+
+  moveFieldDefinitionToSection(fieldId, sectionKey) {
+    set((s) => {
+      const definition = s.fieldDefinitions[fieldId];
+      if (!definition || definition.sectionKey === sectionKey) return s;
+      const destinationCount = Object.values(s.fieldDefinitions).filter((d) => d.sectionKey === sectionKey).length;
+      return {
+        fieldDefinitions: {
+          ...s.fieldDefinitions,
+          [fieldId]: { ...definition, sectionKey, order: destinationCount },
+        },
+      };
     });
   },
 

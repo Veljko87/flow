@@ -602,4 +602,31 @@ describe('workspace store field definition actions', () => {
     // A field in a different section is untouched by the reorder.
     expect(state[c].order).toBe(0);
   });
+
+  it('moves a field between sections, appended at the end of the destination (audit B3)', () => {
+    const store = useWorkspaceStore.getState();
+    store.addFieldDefinition({ key: 'A', sectionKey: 'project' });
+    const moving = store.addFieldDefinition({ key: 'B', sectionKey: 'project' });
+    store.addFieldDefinition({ key: 'C', sectionKey: 'plans' });
+    store.addFieldDefinition({ key: 'D', sectionKey: 'plans' });
+
+    store.moveFieldDefinitionToSection(moving, 'plans');
+    const state = useWorkspaceStore.getState().fieldDefinitions;
+    expect(state[moving].sectionKey).toBe('plans');
+    expect(state[moving].order).toBe(2); // appended after C (0) and D (1)
+
+    // The field's old section closes the gap in spirit — order values of the
+    // remaining sibling are unaffected here since there's nothing after it,
+    // but the moved field is definitely no longer counted as a project sibling.
+    const projectSiblings = Object.values(state).filter((d) => d.sectionKey === 'project');
+    expect(projectSiblings.map((d) => d.key)).toEqual(['A']);
+  });
+
+  it('moving a field to its own current section is a no-op', () => {
+    const store = useWorkspaceStore.getState();
+    const id = store.addFieldDefinition({ key: 'A', sectionKey: 'project' });
+    const before = useWorkspaceStore.getState().fieldDefinitions[id];
+    store.moveFieldDefinitionToSection(id, 'project');
+    expect(useWorkspaceStore.getState().fieldDefinitions[id]).toEqual(before);
+  });
 });
