@@ -412,13 +412,11 @@ export function createOrganization(name = 'My Organization'): Organization {
   return { id: `org-${newId()}`, name, projectIds: [], individualIds: [], planIds: [] };
 }
 
-/** A brand-new workspace: one organization, one project, one phase, one document. */
-export function createEmptyWorkspace(projectName = 'Untitled Project'): WorkspaceState {
-  const organization = createOrganization();
-  const project: Project = {
+export function createProject(organizationId: string, name: string): Project {
+  return {
     id: `proj-${newId()}`,
-    organizationId: organization.id,
-    name: projectName,
+    organizationId,
+    name,
     aiInstructions: '',
     aiInstructionsEnabled: false,
     globalKnowledgeSourceIds: [],
@@ -426,6 +424,12 @@ export function createEmptyWorkspace(projectName = 'Untitled Project'): Workspac
     activePhaseId: '',
     activeDocumentId: '',
   };
+}
+
+/** A brand-new workspace: one organization, one project, one phase, one document. */
+export function createEmptyWorkspace(projectName = 'Untitled Project'): WorkspaceState {
+  const organization = createOrganization();
+  const project = createProject(organization.id, projectName);
   const phase = createPhase(project.id, 'Phase 1', 0);
   const document = createDocument(phase.id, 'Document 1', 0);
 

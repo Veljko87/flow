@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, FileText, Plus, Search, Sparkles } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import { useEscapeToClose } from '../useEscapeToClose';
+import { downloadWorkflowFile, readWorkflowFile } from '../data/workflowFile';
+import { parseWorkflowDefinition } from '../data/workflow';
 import { GlobalKnowledgeDialog } from './GlobalKnowledgeDialog';
 import { ProjectAiInstructionsDialog } from './ProjectAiInstructionsDialog';
 import type { FlowDocument, Phase } from '../schema';
@@ -18,6 +20,7 @@ export function ProjectNav() {
     projects, phases, documents, activeProjectId,
     setActiveDocument, setActivePhase, addPhase, addDocument,
     renameProject, renameDocument, renamePhase, deleteDocument, deletePhase, duplicateDocument,
+    buildActiveProjectWorkflow, loadWorkflowIntoNewProject,
   } = useWorkspaceStore();
 
   const project = projects[activeProjectId];
@@ -27,6 +30,7 @@ export function ProjectNav() {
   const [aiInstructionsOpen, setAiInstructionsOpen] = useState(false);
   const [globalKnowledgeOpen, setGlobalKnowledgeOpen] = useState(false);
   const stripRef = useRef<HTMLDivElement>(null);
+  const workflowFileInputRef = useRef<HTMLInputElement>(null);
 
   // Shift+wheel → horizontal scroll across the phase/document strip (§5).
   useEffect(() => {
@@ -110,9 +114,51 @@ export function ProjectNav() {
               >
                 Global Knowledge
               </MenuItem>
+              <div className="my-1 border-t border-(--border-subtle)" />
+              <MenuItem
+                onClick={() => {
+                  const name = window.prompt('Workflow name:', project.name) ?? '';
+                  setMenuOpen(false);
+                  if (name.trim() === '') return;
+                  const workflow = buildActiveProjectWorkflow(name.trim());
+                  if (workflow) downloadWorkflowFile(workflow);
+                }}
+              >
+                Save workflow…
+              </MenuItem>
+              <MenuItem
+                onClick={() => {
+                  setMenuOpen(false);
+                  workflowFileInputRef.current?.click();
+                }}
+              >
+                Load workflow…
+              </MenuItem>
             </div>
           </>
         )}
+
+        <input
+          ref={workflowFileInputRef}
+          type="file"
+          accept="application/json,.json"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            void readWorkflowFile(file)
+              .then((raw) => {
+                const workflow = parseWorkflowDefinition(raw);
+                if (!workflow) {
+                  window.alert('This file is not a valid FluxDoc workflow.');
+                  return;
+                }
+                loadWorkflowIntoNewProject(workflow);
+              })
+              .catch(() => window.alert('Could not read that file.'));
+          }}
+        />
 
         {aiInstructionsOpen && (
           <ProjectAiInstructionsDialog onClose={() => setAiInstructionsOpen(false)} />
