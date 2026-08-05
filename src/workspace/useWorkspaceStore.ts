@@ -16,6 +16,7 @@ import type {
   KnowledgeSourceType,
   Phase,
   RightTab,
+  Rule,
   Topic,
   WorkspaceState,
 } from './schema';
@@ -25,14 +26,16 @@ import {
   approveValue,
   confirmValue,
   correctValue,
+  createComputedValue,
   createExtractedValue,
   createManualValue,
   invalidateDependents,
   markValuesStaleForAsset,
   revokeApproval,
 } from './data/values';
+import { UNAPPROVED } from './data/types';
 import type { Asset, FieldDefinition, FieldValue, FieldValueType, ScopedFieldValue, ScopeType, ValueSource } from './data/types';
-import { resolveAllFields, scopeIdFor } from './data/resolve';
+import { resolveAllFields, resolveField, scopeIdFor } from './data/resolve';
 import { streamClaude } from './data/claudeClient';
 import type { ClaudeTurn } from './data/claudeClient';
 import {
@@ -47,6 +50,10 @@ import type { KnowledgeContextSource, TableMessageContent, TopicChatOutputFormat
 import { computeMissingRequiredFields } from './data/dashboard';
 import { applyOperationToDocumentContent, isDocumentContentOp, parseAgentOperations } from './data/agentOps';
 import type { AgentOperation, DocumentContentOp } from './data/agentOps';
+import { buildRuleChatSystemPrompt, parseRuleProposal, testRuleExpression } from './data/ruleChat';
+import type { RuleAvailableField, RuleExecutableDefinition, RuleProposalMessageContent } from './data/ruleChat';
+import { sanitizeVarName } from '../engine/formula';
+import { getFunctionScope } from '../function-packs';
 import {
   buildAgentOperationsSystemPrompt,
   buildAgentPlanSystemPrompt,
@@ -252,6 +259,20 @@ type WorkspaceActions = {
   applyAgentRun: (runId: string) => void;
   /** Restores the pre-apply snapshot (§20 step 11). */
   undoAgentRun: (runId: string) => void;
+
+  /* Rule Chat (§14) — per-field, scoped by fieldId; reuses cancelTopicMessage generically. */
+  sendRuleChatMessage: (fieldId: string, promptText: string, model: string, useGlobalKnowledge?: boolean) => void;
+  regenerateRuleChatMessage: (assistantMessageId: string) => void;
+  /** Creates a real Rule from a proposal whose client-side test already succeeded — a no-op otherwise (never confirms an untested/failed rule). */
+  confirmRuleProposal: (messageId: string) => void;
+  /** Re-evaluates a saved rule against current values without writing anything (§14 "test"). */
+  testRule: (ruleId: string) => void;
+  /** Re-evaluates and, on success, writes the field's value as a `computed` source; on failure only the rule's error status changes — never a silent overwrite. */
+  applyRuleValue: (ruleId: string) => void;
+  toggleRuleEnabled: (ruleId: string) => void;
+  deleteRule: (ruleId: string) => void;
+  /** Edits a saved rule's expression, resetting it to untested ('idle') until Test/Apply runs again. */
+  setRuleExpression: (ruleId: string, expression: string) => void;
 };
 
 /** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
@@ -523,6 +544,138 @@ async function streamIntoNominalDataMessage(
   } finally {
     chatControllers.delete(assistantMessageId);
   }
+}
+
+/* ------------------------------------------------------------------ */
+/* Rule Chat (§14)                                                     */
+/* ------------------------------------------------------------------ */
+
+/** Rule Chat's conversation for one field lives under `scopeId: fieldId` — one field, one running history, however many rules it accumulates over time. */
+function ruleChatHistory(state: WorkspaceStore, fieldId: string): ChatMessage[] {
+  return Object.values(state.messages)
+    .filter((m) => m.scopeType === 'rule' && m.scopeId === fieldId)
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+}
+
+/**
+ * Every other field's current effective value, as a rule variable. Excludes
+ * the field the rule computes — referencing itself would make a `computed`
+ * value depend on its own prior value, which `invalidateDependents` cannot
+ * meaningfully invalidate and which is not a rule this product supports.
+ */
+function ruleAvailableFields(state: WorkspaceStore, excludeFieldId: string): RuleAvailableField[] {
+  const project = state.projects[state.activeProjectId];
+  if (!project) return [];
+  const chain = {
+    organizationId: project.organizationId,
+    projectId: project.id,
+    phaseId: project.activePhaseId,
+    documentId: project.activeDocumentId,
+  };
+  const effective = resolveAllFields(state.fieldDefinitions, state.fieldValues, chain);
+  return effective
+    .filter((e) => e.definition.id !== excludeFieldId)
+    .map((e) => ({ key: e.definition.key, varName: sanitizeVarName(e.definition.key), valueText: e.text }));
+}
+
+function ruleVarsAndFuncs(availableFields: readonly RuleAvailableField[]): {
+  vars: Record<string, string | number>;
+  funcs: Record<string, unknown>;
+} {
+  const vars: Record<string, string | number> = {};
+  for (const f of availableFields) vars[f.varName] = f.valueText;
+  return { vars, funcs: getFunctionScope() };
+}
+
+/** Streams a Rule Chat turn into an already-created assistant message, testing the proposal against the real sandbox the moment it parses. */
+async function streamIntoRuleMessage(
+  fieldId: string,
+  assistantMessageId: string,
+  model: string,
+  turns: ClaudeTurn[],
+  useGlobalKnowledge: boolean,
+): Promise<void> {
+  chatControllers.get(assistantMessageId)?.abort();
+  const controller = new AbortController();
+  chatControllers.set(assistantMessageId, controller);
+
+  const state = useWorkspaceStore.getState();
+  const project = state.projects[state.activeProjectId];
+  const definition = state.fieldDefinitions[fieldId];
+  if (!project || !definition) return;
+
+  const chain = {
+    organizationId: project.organizationId,
+    projectId: project.id,
+    phaseId: project.activePhaseId,
+    documentId: project.activeDocumentId,
+  };
+  const candidates = Object.values(state.fieldValues).filter((v) => v.fieldId === fieldId);
+  const effective = resolveField(definition, candidates, chain);
+  const availableFields = ruleAvailableFields(state, fieldId);
+  const knowledgeContext = useGlobalKnowledge ? resolveGlobalKnowledgeContext(state) : '';
+  const system = buildRuleChatSystemPrompt(
+    project,
+    { key: definition.key, valueText: effective.text },
+    availableFields,
+    Object.keys(getFunctionScope()),
+    knowledgeContext,
+  );
+
+  useWorkspaceStore.setState((s) => ({
+    chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'pending', text: '' } },
+  }));
+
+  try {
+    const text = await streamClaude(
+      { model, maxTokens: 1024, system, messages: turns },
+      {
+        onText: (accumulated) => {
+          useWorkspaceStore.setState((s) => ({
+            chatStreamState: {
+              ...s.chatStreamState,
+              [assistantMessageId]: { status: 'streaming', text: accumulated },
+            },
+          }));
+        },
+      },
+      controller.signal,
+    );
+    useWorkspaceStore.setState((s) => {
+      const message = s.messages[assistantMessageId];
+      if (!message) return s;
+      const proposal = parseRuleProposal(text);
+      if (proposal === null) {
+        return {
+          messages: { ...s.messages, [assistantMessageId]: { ...message, contentType: 'text', content: text } },
+          chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'done', text } },
+        };
+      }
+      const { vars, funcs } = ruleVarsAndFuncs(availableFields);
+      const content: RuleProposalMessageContent = { ...proposal, testResult: testRuleExpression(proposal.expression, vars, funcs) };
+      return {
+        messages: { ...s.messages, [assistantMessageId]: { ...message, contentType: 'proposal', content } },
+        chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'done', text } },
+      };
+    });
+  } catch (err) {
+    if (err instanceof DOMException && err.name === 'AbortError') return; // cancelled — see cancelTopicMessage
+    const message = err instanceof Error ? err.message : 'Claude request failed.';
+    useWorkspaceStore.setState((s) => ({
+      chatStreamState: { ...s.chatStreamState, [assistantMessageId]: { status: 'error', text: '', error: message } },
+    }));
+  } finally {
+    chatControllers.delete(assistantMessageId);
+  }
+}
+
+/** A rule's computed result coerced to the field's declared type; falls back to text rather than throwing if a "number" field's result isn't numeric. */
+function ruleResultToFieldValue(valueType: FieldValueType, raw: string): FieldValue {
+  if (valueType === 'number') {
+    const n = Number(raw);
+    if (!Number.isNaN(n)) return { type: 'number', number: n };
+  }
+  return { type: 'text', text: raw };
 }
 
 /* ------------------------------------------------------------------ */
@@ -2128,6 +2281,204 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       const current = s.agentRuns[runId];
       if (!current) return s;
       return { agentRuns: { ...s.agentRuns, [runId]: { ...current, undone: true } } };
+    });
+  },
+
+  /* ---------------- rule chat (§14) ---------------- */
+
+  sendRuleChatMessage(fieldId, promptText, model, useGlobalKnowledge = false) {
+    const trimmed = promptText.trim();
+    const state = get();
+    if (trimmed === '' || !state.fieldDefinitions[fieldId]) return;
+
+    const now = new Date().toISOString();
+    const userMessage: ChatMessage = {
+      id: `msg-${newId()}`,
+      scopeType: 'rule',
+      scopeId: fieldId,
+      role: 'user',
+      contentType: 'text',
+      content: trimmed,
+      createdAt: now,
+    };
+    const assistantMessage: ChatMessage = {
+      id: `msg-${newId()}`,
+      scopeType: 'rule',
+      scopeId: fieldId,
+      role: 'assistant',
+      contentType: 'text',
+      content: '',
+      provenance: { model, createdAt: now, useGlobalKnowledge },
+      createdAt: now,
+    };
+    const turns = buildTopicChatTurns(ruleChatHistory(state, fieldId), trimmed);
+
+    set((s) => ({
+      messages: { ...s.messages, [userMessage.id]: userMessage, [assistantMessage.id]: assistantMessage },
+    }));
+    void streamIntoRuleMessage(fieldId, assistantMessage.id, model, turns, useGlobalKnowledge);
+  },
+
+  regenerateRuleChatMessage(assistantMessageId) {
+    const state = get();
+    const assistantMessage = state.messages[assistantMessageId];
+    if (!assistantMessage || assistantMessage.role !== 'assistant' || assistantMessage.scopeType !== 'rule') return;
+
+    const fieldId = assistantMessage.scopeId;
+    const fullHistory = ruleChatHistory(state, fieldId);
+    const index = fullHistory.findIndex((m) => m.id === assistantMessageId);
+    if (index <= 0) return;
+    const priorUser = fullHistory[index - 1];
+    if (priorUser.role !== 'user' || typeof priorUser.content !== 'string') return;
+
+    const turns = buildTopicChatTurns(fullHistory.slice(0, index - 1), priorUser.content);
+    set((s) => ({
+      messages: { ...s.messages, [assistantMessageId]: { ...assistantMessage, contentType: 'text', content: '' } },
+    }));
+    void streamIntoRuleMessage(
+      fieldId,
+      assistantMessageId,
+      modelFromProvenance(assistantMessage.provenance),
+      turns,
+      useGlobalKnowledgeFromProvenance(assistantMessage.provenance),
+    );
+  },
+
+  confirmRuleProposal(messageId) {
+    const state = get();
+    const message = state.messages[messageId];
+    if (!message || message.contentType !== 'proposal' || message.scopeType !== 'rule') return;
+    const content = message.content as RuleProposalMessageContent;
+    if (content.confirmed || !content.testResult.ok) return;
+
+    const fieldId = message.scopeId;
+    if (!state.fieldDefinitions[fieldId]) return;
+
+    const history = ruleChatHistory(state, fieldId);
+    const index = history.findIndex((m) => m.id === messageId);
+    const priorUser = index > 0 ? history[index - 1] : undefined;
+    const sourceInstruction = priorUser && typeof priorUser.content === 'string' ? priorUser.content : '';
+    const inputFieldIds = Object.values(state.fieldDefinitions)
+      .filter((d) => content.usesFieldKeys.includes(d.key))
+      .map((d) => d.id);
+
+    const rule: Rule = {
+      id: `rule-${newId()}`,
+      fieldId,
+      sourceInstruction,
+      executableDefinition: { expression: content.expression, inputFieldIds } satisfies RuleExecutableDefinition,
+      enabled: true,
+      status: 'valid',
+      lastResult: content.testResult.value,
+    };
+
+    set((s) => {
+      const definition = s.fieldDefinitions[fieldId];
+      if (!definition) return s;
+      return {
+        rules: { ...s.rules, [rule.id]: rule },
+        fieldDefinitions: { ...s.fieldDefinitions, [fieldId]: { ...definition, ruleIds: [...definition.ruleIds, rule.id] } },
+        messages: { ...s.messages, [messageId]: { ...message, content: { ...content, confirmed: true } } },
+      };
+    });
+  },
+
+  testRule(ruleId) {
+    const state = get();
+    const rule = state.rules[ruleId];
+    if (!rule) return;
+    const def = rule.executableDefinition as RuleExecutableDefinition;
+    const { vars, funcs } = ruleVarsAndFuncs(ruleAvailableFields(state, rule.fieldId));
+    const result = testRuleExpression(def.expression, vars, funcs);
+    set((s) => ({
+      rules: {
+        ...s.rules,
+        [ruleId]: result.ok
+          ? { ...rule, status: 'valid', lastResult: result.value, error: undefined }
+          : { ...rule, status: 'error', error: result.error },
+      },
+    }));
+  },
+
+  applyRuleValue(ruleId) {
+    const state = get();
+    const rule = state.rules[ruleId];
+    if (!rule || !rule.enabled) return;
+    const definition = state.fieldDefinitions[rule.fieldId];
+    const project = state.projects[state.activeProjectId];
+    if (!definition || !project) return;
+
+    const def = rule.executableDefinition as RuleExecutableDefinition;
+    const { vars, funcs } = ruleVarsAndFuncs(ruleAvailableFields(state, rule.fieldId));
+    const result = testRuleExpression(def.expression, vars, funcs);
+    if (!result.ok) {
+      // Never a silent overwrite (§14) — a failing re-test only updates the
+      // rule's own status, the field value is left exactly as it was.
+      set((s) => ({ rules: { ...s.rules, [ruleId]: { ...rule, status: 'error', error: result.error } } }));
+      return;
+    }
+
+    const chain = {
+      organizationId: project.organizationId,
+      projectId: project.id,
+      phaseId: project.activePhaseId,
+      documentId: project.activeDocumentId,
+    };
+    const scopeId = scopeIdFor(chain, definition.scopeType);
+    if (scopeId === undefined) return;
+
+    const now = new Date().toISOString();
+    const value = ruleResultToFieldValue(definition.valueType, result.value);
+    const source: ValueSource = { kind: 'computed', ruleId, formula: def.expression, inputFieldIds: def.inputFieldIds };
+    const existing = findScopedValue(state.fieldValues, rule.fieldId, { scopeType: definition.scopeType, scopeId });
+    const updated: ScopedFieldValue = existing
+      ? { ...existing, value, status: 'needs_review', approval: { ...UNAPPROVED }, sourceHistory: [...existing.sourceHistory, source], updatedAt: now }
+      : createComputedValue({ fieldId: rule.fieldId, scopeType: definition.scopeType, scopeId }, value, { ruleId, formula: def.expression, inputFieldIds: def.inputFieldIds }, now);
+
+    set((s) => {
+      const { values } = invalidateDependents({ ...s.fieldValues, [updated.id]: updated }, [rule.fieldId], now);
+      return {
+        fieldValues: values,
+        rules: { ...s.rules, [ruleId]: { ...rule, status: 'valid', lastResult: result.value, error: undefined } },
+      };
+    });
+  },
+
+  toggleRuleEnabled(ruleId) {
+    set((s) => {
+      const rule = s.rules[ruleId];
+      if (!rule) return s;
+      return { rules: { ...s.rules, [ruleId]: { ...rule, enabled: !rule.enabled } } };
+    });
+  },
+
+  deleteRule(ruleId) {
+    set((s) => {
+      const rule = s.rules[ruleId];
+      if (!rule) return s;
+      const rules = { ...s.rules };
+      delete rules[ruleId];
+      const definition = s.fieldDefinitions[rule.fieldId];
+      const fieldDefinitions = definition
+        ? { ...s.fieldDefinitions, [rule.fieldId]: { ...definition, ruleIds: definition.ruleIds.filter((id) => id !== ruleId) } }
+        : s.fieldDefinitions;
+      return { rules, fieldDefinitions };
+    });
+  },
+
+  setRuleExpression(ruleId, expression) {
+    const trimmed = expression.trim();
+    if (trimmed === '') return;
+    set((s) => {
+      const rule = s.rules[ruleId];
+      if (!rule) return s;
+      const def = rule.executableDefinition as RuleExecutableDefinition;
+      return {
+        rules: {
+          ...s.rules,
+          [ruleId]: { ...rule, executableDefinition: { ...def, expression: trimmed } satisfies RuleExecutableDefinition, status: 'idle', error: undefined, lastResult: undefined },
+        },
+      };
     });
   },
 

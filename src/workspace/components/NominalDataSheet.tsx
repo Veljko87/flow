@@ -9,6 +9,7 @@ import type { DataViewFilter } from '../data/dashboard';
 import { FIELD_VALUE_TYPES } from '../data/types';
 import type { FieldDefinition, FieldValue, FieldValueType } from '../data/types';
 import { ImageFieldCell, LinkFieldCell } from './FieldValueCell';
+import { RuleButton } from './RuleChat';
 import { SourceButton, StatusBadge } from './SourcePopover';
 
 /**
@@ -317,6 +318,8 @@ function FieldRow({
         chain={chain}
         onCorrect={commit}
       />
+
+      <RuleButton fieldId={definition.id} fieldKey={fieldLabel(definition)} currentValueText={effective.text} />
 
       <button
         className="row-action icon-btn !p-0.5 hover:!text-(--danger)"
