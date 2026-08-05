@@ -10,7 +10,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { Editor } from '@tiptap/core';
 import { buildExtensions, EMPTY_DOC, HORIZONTAL_RULE_DEFAULTS } from './extensions';
 import { NonPrintingChars } from './nonPrintingChars';
-import { pageDimensions, mmToPx } from './DocumentEditor';
+import { pageDimensions, mmToPx } from './pageDimensions';
 import { buildPrintHtml } from './printDocument';
 import { createEmptyWorkspace, DEFAULT_DOCUMENT_SETTINGS } from '../schema';
 import { useWorkspaceStore } from '../useWorkspaceStore';

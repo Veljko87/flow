@@ -420,7 +420,7 @@ function outputFormatFromProvenance(provenance: unknown): TopicChatOutputFormat 
   return 'text';
 }
 
-function useGlobalKnowledgeFromProvenance(provenance: unknown): boolean {
+function globalKnowledgeFromProvenance(provenance: unknown): boolean {
   if (typeof provenance === 'object' && provenance !== null && 'useGlobalKnowledge' in provenance) {
     return (provenance as { useGlobalKnowledge: unknown }).useGlobalKnowledge === true;
   }
@@ -1801,7 +1801,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       modelFromProvenance(assistantMessage.provenance),
       turns,
       outputFormatFromProvenance(assistantMessage.provenance),
-      useGlobalKnowledgeFromProvenance(assistantMessage.provenance),
+      globalKnowledgeFromProvenance(assistantMessage.provenance),
     );
   },
 
@@ -2040,7 +2040,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       modelFromProvenance(assistantMessage.provenance),
       turns,
       proposeModeFromProvenance(assistantMessage.provenance),
-      useGlobalKnowledgeFromProvenance(assistantMessage.provenance),
+      globalKnowledgeFromProvenance(assistantMessage.provenance),
     );
   },
 
@@ -2340,7 +2340,7 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
       assistantMessageId,
       modelFromProvenance(assistantMessage.provenance),
       turns,
-      useGlobalKnowledgeFromProvenance(assistantMessage.provenance),
+      globalKnowledgeFromProvenance(assistantMessage.provenance),
     );
   },
 

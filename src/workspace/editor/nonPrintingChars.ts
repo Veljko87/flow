@@ -127,6 +127,11 @@ export const NonPrintingChars = Extension.create<NonPrintingOptions, NonPrinting
   },
 
   addProseMirrorPlugins() {
+    // The Plugin spec's `init`/`apply` below are plain function properties,
+    // not arrow functions, so their own `this` is the plugin instance, not
+    // the TipTap extension — capturing `this` here is the standard way to
+    // reach `extension.storage` from inside them.
+    // eslint-disable-next-line @typescript-eslint/no-this-alias
     const extension = this;
     return [
       new Plugin<DecorationSet>({
