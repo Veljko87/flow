@@ -177,7 +177,7 @@ Recorded because the spec assumes an environment this repo does not have.
    dependency. Adding it would surface a large volume of pre-existing violations unrelated
    to this redesign, so it is deferred by explicit decision. `npm run typecheck` was added
    in this task (`tsc --noEmit`) and passes. Task completion reports will continue to list
-   `lint` as unmet rather than claim it.
+   `lint` as unmet rather than claim it. *(Resolved before merge — see §7.)*
 4. **Reference-image defects excluded.** The wireframes contain a `Subjects` tab, `SUBJECT
    NAME` lists, cropped `SUB`/`DOC` tabs, Figma selection frames, a `89 × 15 Hug` measurement
    label, and lorem ipsum. §15 forbids `SUBJECTS`; §17 removes the Subject concept; §26
@@ -185,3 +185,33 @@ Recorded because the spec assumes an environment this repo does not have.
    DATA`. The toolbar reference image is a literal Google Docs screenshot — §7 says match
    its *density and clarity*, not copy it, and Row 1 follows the spec's `File Edit View
    Insert Format Tools AI Help` (spec) rather than the image's `Extensions` (Google's).
+
+---
+
+## 7. Status as of merge (`main` @ `3485e3b`, PR #1)
+
+This note was written before Task A started and, like `ARCHITECTURE_IMPACT_NOMINAL_DATA.md`,
+was never updated as the branch progressed. Recording what actually landed:
+
+- **§6.3's lint deviation is resolved.** ESLint was added in Task F (`eslint.config.js`,
+  `eslint` + `typescript-eslint` + `eslint-plugin-react-hooks` + `eslint-plugin-react-refresh`,
+  pinned to stable majors rather than latest — the newest `react-hooks` bundles
+  React-Compiler-oriented "purity" rules that would have forced rewriting large amounts of
+  working Phase 1 code for no correctness gain). `npm run lint` now passes with 0 errors
+  (1 pre-existing warning, in untouched Phase 1 legacy code).
+- **Rule Chat, absent from §2's retained-systems table and §5's migration table, was built
+  as a late addendum.** It reuses exactly the `formula.ts` sandbox and function-pack
+  registry §2 already promised for "Rules" — no new execution path, per the task's own
+  safety requirement. It's undocumented here for the same reason it's undocumented in the
+  Nominal Data impact report: it was scoped in this document's own Task C breakdown (§ of
+  `PHASE_2A_PAGE_EDITOR_REDESIGN.md`) but the *executed* plan followed a narrower, separate
+  brief that didn't carry it over. Found and closed during the Task F acceptance pass
+  against this document's own §30 criteria.
+- **Agent mode shipped as §4's diagram described, concretely:** a plan stage and an
+  operations stage as two separate Claude calls (never editing while reasoning), nine
+  Zod-validated structured operation types (`agentOps.ts`) — `insertBlock`, `replaceBlock`,
+  `deleteBlock`, `insertTable`, `updateToken`, `addSection`, `addPageBreak`,
+  `proposeDataUpdate`, `createTopic` — a diff view before apply, transactional apply, and
+  undo via a snapshot of `documents`/`fieldValues` taken immediately before mutation.
+- **Final state:** PR #1 merged into `main` at `3485e3b`. All 48 acceptance criteria in §30
+  pass; 502 tests; typecheck, lint, and build all clean.

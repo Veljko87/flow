@@ -14,6 +14,27 @@
 
 ---
 
+> **Implementation status: complete and merged.** `feature/page-editor-redesign` → `main`
+> via PR #1, merge commit `3485e3b`. All 48 acceptance criteria in §30 pass; `npm run test`
+> (502 tests), `typecheck`, `lint`, and `build` are all clean.
+>
+> One deviation worth knowing about: **Task C's §14 Rule Chat + safe rule persistence**
+> (item 7–8 in §31's Task C breakdown) was *not* built as part of the main Task C pass — the
+> plan actually executed for Task C followed a separate, more granular brief
+> (`claude-code-nominal-data-task.md`) that never carried those two items over. The gap was
+> found during the Task F acceptance audit against this document and closed as an addendum
+> afterward, reusing the `engine/formula.ts` sandbox exactly as §2 of
+> `ARCHITECTURE_PHASE_2A.md` already promised. Two responsive/accessibility requirements
+> (§27 "Escape to close", §28's collapse-below-1100px behavior) were also found unimplemented
+> at the same audit and fixed then, not during Tasks A/B where they'd have originally landed.
+>
+> Decision records and what changed from this spec's assumptions live in
+> `ARCHITECTURE_PHASE_2A.md` and `ARCHITECTURE_IMPACT_NOMINAL_DATA.md` (both updated with a
+> "Status as of merge" section). This document itself is left as written — the plan, not a
+> changelog — except for this banner.
+
+---
+
 # 1. Branch and safety requirements
 
 Create a new branch from the completed Phase 1 implementation:

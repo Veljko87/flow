@@ -6,6 +6,7 @@ Branch `feature/page-editor-redesign`, HEAD `b687928`. **No implementation has s
 Note: `AGENTS.md` does not exist in this repo; `CLAUDE.md` is the equivalent and its
 guardrails (TS strict, no `any`, server-side-only Claude calls, Cyrillic-first, visible
 errors) are honoured. `npm run lint` is still not implemented — see §"Working rules" gap.
+*(Corrected in §11: lint was implemented before merge and now passes.)*
 
 ---
 
@@ -145,3 +146,28 @@ Per the brief's §8 ordering, unchanged:
 7. deadlines
 
 Est. scope: item 2 is the riskiest — it rewrites the data model every later item depends on.
+
+---
+
+## 11. Status as of merge (`main` @ `3485e3b`, PR #1)
+
+This report was written before implementation started and was never updated as the work
+landed. Recording the actual outcome here rather than leaving §§1–10 read as still-open:
+
+- **§9's four decisions were all resolved exactly as recommended.** Organization scope was
+  built (`SCOPE_TYPES` includes `'organization'`; `organizationSchema` in `data/types.ts`).
+  Binary assets went to IndexedDB (`data/assetStore.ts`), metadata only in the workspace
+  blob. A local stub user was recorded honestly (`localUserSchema`, `DEFAULT_LOCAL_USER`,
+  `LOCAL_USER_ID`) rather than fabricating auth. The v1→v2 migration shipped forward-only
+  with the old blob archived verbatim in `legacyArchive`, matching the existing precedent.
+- **The commit sequence in §10 stopped one item short.** An 8th item — **Rule Chat + safe
+  rule persistence** — was built later, as an addendum after commit 7, once it turned up
+  missing during a later acceptance audit. It isn't in this document's own scope because
+  `claude-code-nominal-data-task.md` (the brief this report was written against) never
+  listed it — that brief's Task C and `PHASE_2A_PAGE_EDITOR_REDESIGN.md`'s Task C diverged,
+  and neither architecture document cross-referenced the other's item list. That's the
+  actual reason the gap wasn't caught until the final Task F pass, not an oversight during
+  implementation itself.
+- **Line 8's lint note is now wrong.** `npm run lint` is implemented (`eslint.config.js`,
+  added in Task F) and passes with 0 errors. See `ARCHITECTURE_PHASE_2A.md` §7 for the
+  corresponding correction to its §6.3.
