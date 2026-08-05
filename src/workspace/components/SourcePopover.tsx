@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Info } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
+import { useEscapeToClose } from '../useEscapeToClose';
 import { traceField } from '../data/resolve';
 import type { EffectiveValue, ScopeChain } from '../data/resolve';
 import { currentSource } from '../data/types';
@@ -53,6 +54,7 @@ export function SourceButton({
   const confirmFieldValue = useWorkspaceStore((s) => s.confirmFieldValue);
   const approveFieldValue = useWorkspaceStore((s) => s.approveFieldValue);
   const revokeFieldApproval = useWorkspaceStore((s) => s.revokeFieldApproval);
+  useEscapeToClose(() => setPos(null), pos !== null);
 
   const POPOVER_WIDTH = 288;
 

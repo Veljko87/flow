@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, FileText, Plus, Search, Sparkles } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
+import { useEscapeToClose } from '../useEscapeToClose';
 import { GlobalKnowledgeDialog } from './GlobalKnowledgeDialog';
 import { ProjectAiInstructionsDialog } from './ProjectAiInstructionsDialog';
 import type { FlowDocument, Phase } from '../schema';
@@ -41,6 +42,8 @@ export function ProjectNav() {
     el.addEventListener('wheel', onWheel, { passive: false });
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
+
+  useEscapeToClose(() => setMenuOpen(false), menuOpen);
 
   if (!project) return null;
 

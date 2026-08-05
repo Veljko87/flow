@@ -1,5 +1,6 @@
 import { AlertCircle, Plus, RefreshCw, Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
+import { useEscapeToClose } from '../useEscapeToClose';
 import type { KnowledgeSourceType } from '../schema';
 
 /**
@@ -29,6 +30,7 @@ export function GlobalKnowledgeDialog({ onClose }: { onClose: () => void }) {
   const toggleKnowledgeSourceEnabled = useWorkspaceStore((s) => s.toggleKnowledgeSourceEnabled);
   const refetchKnowledgeSource = useWorkspaceStore((s) => s.refetchKnowledgeSource);
   const removeKnowledgeSource = useWorkspaceStore((s) => s.removeKnowledgeSource);
+  useEscapeToClose(onClose);
 
   if (!project) return null;
   const sources = project.globalKnowledgeSourceIds

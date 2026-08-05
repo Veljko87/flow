@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { AlertTriangle, LayoutDashboard, X } from 'lucide-react';
+import { AlertTriangle, ChevronLeft, ChevronRight, LayoutDashboard, X } from 'lucide-react';
 import type { Editor } from '@tiptap/core';
 import { DataOverview } from './components/DataOverview';
 import { NominalDataSheet } from './components/NominalDataSheet';
@@ -32,6 +32,19 @@ const RIGHT_MAX = 560;
 const CENTRE_MIN = 680;
 /** Two 4px drag separators, which sit outside the panel widths. */
 const RESIZE_HANDLES_WIDTH = 8;
+/**
+ * §28: "Below approximately 1100 px: collapse right panel first, then left
+ * panel; preserve document." Below `RIGHT_COLLAPSE_BREAKPOINT` there isn't
+ * room to keep both side panels at a usable width and the centre document at
+ * `CENTRE_MIN`, so the right panel collapses to a slim rail; below
+ * `LEFT_COLLAPSE_BREAKPOINT` the left panel follows. Collapsing (rather than
+ * just continuing to squeeze) is what keeps field values and the toolbar
+ * readable instead of shrinking to single characters.
+ */
+const RIGHT_COLLAPSE_BREAKPOINT = 1100;
+const LEFT_COLLAPSE_BREAKPOINT = 860;
+/** Width of a collapsed panel's rail — just enough for one toggle button. */
+const RAIL_WIDTH = 32;
 
 export function WorkspaceShell() {
   const [leftWidth, setLeftWidth] = useState(320);
@@ -41,6 +54,11 @@ export function WorkspaceShell() {
     typeof window === 'undefined' ? 1440 : window.innerWidth,
   );
   const [dataOverviewOpen, setDataOverviewOpen] = useState(false);
+  // `null` = follow the automatic breakpoint rule; once the user explicitly
+  // toggles a rail, their choice sticks regardless of further resizing —
+  // same "manual override wins" convention as `rightExpanded`.
+  const [rightCollapsedOverride, setRightCollapsedOverride] = useState<boolean | null>(null);
+  const [leftCollapsedOverride, setLeftCollapsedOverride] = useState<boolean | null>(null);
   // Ephemeral navigation state (brief §3 AC 5) — never persisted; a page
   // reload should not leave the DATA sheet narrowed to a stale filter.
   const [dataViewFilter, setDataViewFilter] = useState<DataViewFilter | null>(null);
@@ -80,22 +98,26 @@ export function WorkspaceShell() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [stepDocument]);
 
+  const rightCollapsed = rightCollapsedOverride ?? viewportWidth < RIGHT_COLLAPSE_BREAKPOINT;
+  const leftCollapsed = leftCollapsedOverride ?? viewportWidth < LEFT_COLLAPSE_BREAKPOINT;
+
   // Expanding the right panel widens it so the hierarchy has room (§17).
-  const requestedRight = rightExpanded ? Math.max(rightWidth, 520) : rightWidth;
+  const requestedRight = rightCollapsed ? RAIL_WIDTH : rightExpanded ? Math.max(rightWidth, 520) : rightWidth;
+  const requestedLeft = leftCollapsed ? RAIL_WIDTH : leftWidth;
 
   /**
    * Keep the document dominant on narrower screens. §28 sets the order:
-   * squeeze the right panel first, then the left. Below ~1100px even that is
-   * not enough and the centre simply gets smaller — full panel collapsing is
-   * Task F polish.
+   * collapse right first, then left, always preserving the centre. A
+   * collapsed rail is already minimal, so only a still-expanded side
+   * participates in the min/max squeeze below the collapse breakpoints.
    */
   // The two drag separators are 4px each and sit outside the panel widths.
   const available = viewportWidth - CENTRE_MIN - RESIZE_HANDLES_WIDTH;
-  let effectiveLeft = leftWidth;
+  let effectiveLeft = requestedLeft;
   let effectiveRight = requestedRight;
   if (effectiveLeft + effectiveRight > available) {
-    effectiveRight = Math.max(RIGHT_MIN, available - effectiveLeft);
-    if (effectiveLeft + effectiveRight > available) {
+    if (!rightCollapsed) effectiveRight = Math.max(RIGHT_MIN, available - effectiveLeft);
+    if (effectiveLeft + effectiveRight > available && !leftCollapsed) {
       effectiveLeft = Math.max(LEFT_MIN, available - effectiveRight);
     }
   }
@@ -105,37 +127,67 @@ export function WorkspaceShell() {
       <LegacyNotice />
       <TopBar onOpenDataOverview={() => setDataOverviewOpen(true)} />
       <div className="flex min-h-0 flex-1">
-        <ResizablePanel
-          side="left"
-          width={effectiveLeft}
-          min={LEFT_MIN}
-          max={LEFT_MAX}
-          onWidthChange={setLeftWidth}
-          label="Project data panel"
-        >
-          <LeftPanel
-            filter={dataViewFilter}
-            onClearFilter={() => setDataViewFilter(null)}
+        {leftCollapsed ? (
+          <CollapsedRail
+            side="left"
+            label="Show project data panel"
+            onExpand={() => setLeftCollapsedOverride(false)}
           />
-        </ResizablePanel>
+        ) : (
+          <ResizablePanel
+            side="left"
+            width={effectiveLeft}
+            min={LEFT_MIN}
+            max={LEFT_MAX}
+            onWidthChange={setLeftWidth}
+            label="Project data panel"
+          >
+            <LeftPanel
+              filter={dataViewFilter}
+              onClearFilter={() => setDataViewFilter(null)}
+              onCollapse={
+                leftCollapsedOverride !== null || viewportWidth < LEFT_COLLAPSE_BREAKPOINT
+                  ? () => setLeftCollapsedOverride(true)
+                  : undefined
+              }
+            />
+          </ResizablePanel>
+        )}
 
         <CenterWorkspace />
 
-        <ResizablePanel
-          side="right"
-          width={effectiveRight}
-          min={RIGHT_MIN}
-          max={RIGHT_MAX}
-          onWidthChange={setRightWidth}
-          label="Topic and data panel"
-        >
-          <div className="h-full py-3 pr-3">
-            <RightPanel
-              expanded={rightExpanded}
-              onToggleExpanded={() => setRightExpanded((v) => !v)}
-            />
-          </div>
-        </ResizablePanel>
+        {rightCollapsed ? (
+          <CollapsedRail
+            side="right"
+            label="Show Topic / Topics / Nominal Data panel"
+            onExpand={() => setRightCollapsedOverride(false)}
+          />
+        ) : (
+          <ResizablePanel
+            side="right"
+            width={effectiveRight}
+            min={RIGHT_MIN}
+            max={RIGHT_MAX}
+            onWidthChange={setRightWidth}
+            label="Topic and data panel"
+          >
+            <div className="relative h-full py-3 pr-3">
+              {(rightCollapsedOverride !== null || viewportWidth < RIGHT_COLLAPSE_BREAKPOINT) && (
+                <button
+                  className="icon-btn absolute top-3 left-0.5 z-10"
+                  title="Collapse this panel"
+                  onClick={() => setRightCollapsedOverride(true)}
+                >
+                  <ChevronRight size={12} />
+                </button>
+              )}
+              <RightPanel
+                expanded={rightExpanded}
+                onToggleExpanded={() => setRightExpanded((v) => !v)}
+              />
+            </div>
+          </ResizablePanel>
+        )}
       </div>
 
       {dataOverviewOpen && (
@@ -177,17 +229,48 @@ function TopBar({ onOpenDataOverview }: { onOpenDataOverview: () => void }) {
 function LeftPanel({
   filter,
   onClearFilter,
+  onCollapse,
 }: {
   filter: DataViewFilter | null;
   onClearFilter: () => void;
+  /** Present only near/below the collapse breakpoint (§28) — hidden otherwise so it doesn't compete with the panel's own controls at full width. */
+  onCollapse?: () => void;
 }) {
   return (
-    <div className="flex h-full flex-col overflow-hidden">
+    <div className="relative flex h-full flex-col overflow-hidden">
+      {onCollapse && (
+        <button className="icon-btn absolute top-1 right-1 z-10" title="Collapse this panel" onClick={onCollapse}>
+          <ChevronLeft size={12} />
+        </button>
+      )}
       <ProjectNav />
 
       <div className="panel mx-3 mb-3 flex min-h-0 flex-1 flex-col overflow-hidden">
         <NominalDataSheet filter={filter} onClearFilter={onClearFilter} />
       </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Collapsed rail                                                      */
+/* ------------------------------------------------------------------ */
+
+/**
+ * §28's collapsed state: a slim rail that preserves the centre document's
+ * width instead of continuing to squeeze a side panel into unreadability.
+ * One button, keyboard-reachable, re-expands the panel back in flow.
+ */
+function CollapsedRail({ side, label, onExpand }: { side: 'left' | 'right'; label: string; onExpand: () => void }) {
+  const Icon = side === 'left' ? ChevronRight : ChevronLeft;
+  return (
+    <div
+      className="flex w-8 shrink-0 items-start justify-center border-(--border-subtle) bg-(--panel-background) pt-3"
+      style={{ [side === 'left' ? 'borderRight' : 'borderLeft']: '1px solid var(--border-subtle)' }}
+    >
+      <button className="icon-btn" title={label} aria-label={label} onClick={onExpand}>
+        <Icon size={13} />
+      </button>
     </div>
   );
 }

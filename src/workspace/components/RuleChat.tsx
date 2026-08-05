@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, Pencil, Play, Plus, PowerOff, RotateCcw, Send, Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import type { ChatStreamStatus } from '../useWorkspaceStore';
+import { useEscapeToClose } from '../useEscapeToClose';
 import type { RuleExecutableDefinition, RuleProposalMessageContent } from '../data/ruleChat';
 import type { ChatMessage, Rule } from '../schema';
 
@@ -27,6 +28,7 @@ export function RuleButton({ fieldId, fieldKey, currentValueText }: { fieldId: s
   const btnRef = useRef<HTMLButtonElement>(null);
   const rules = useWorkspaceStore((s) => s.rules);
   const ruleCount = Object.values(rules).filter((r) => r.fieldId === fieldId).length;
+  useEscapeToClose(() => setPos(null), pos !== null);
 
   const POPOVER_WIDTH = 340;
 

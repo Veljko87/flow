@@ -1,5 +1,6 @@
 import { X } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
+import { useEscapeToClose } from '../useEscapeToClose';
 import { fieldLabel, getSections, resolveLabel, sectionLabel } from '../data/sections';
 import {
   completenessPercent,
@@ -34,6 +35,7 @@ export function DataOverview({
   const definitionsMap = useWorkspaceStore((s) => s.fieldDefinitions);
   const fieldValues = useWorkspaceStore((s) => s.fieldValues);
   const individualsMap = useWorkspaceStore((s) => s.individuals);
+  useEscapeToClose(onClose);
 
   if (!project) return null;
 

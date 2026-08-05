@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { X } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
+import { useEscapeToClose } from '../useEscapeToClose';
 
 /**
  * Project AI Instructions editor (brief §6). A project-level system prompt
@@ -23,6 +24,7 @@ export function ProjectAiInstructionsDialog({ onClose }: { onClose: () => void }
   const restorePreviousProjectAiInstructions = useWorkspaceStore((s) => s.restorePreviousProjectAiInstructions);
 
   const [draft, setDraft] = useState(project?.aiInstructions ?? '');
+  useEscapeToClose(onClose);
 
   if (!project) return null;
   const dirty = draft !== project.aiInstructions;
