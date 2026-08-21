@@ -4,6 +4,7 @@ import {
   createDocument,
   createEmptyWorkspace,
   createPhase,
+  createProject,
   newId,
   workspaceStateSchema,
 } from './schema';
@@ -52,6 +53,8 @@ import { applyOperationToDocumentContent, isDocumentContentOp, parseAgentOperati
 import type { AgentOperation, DocumentContentOp } from './data/agentOps';
 import { buildRuleChatSystemPrompt, parseRuleProposal, testRuleExpression } from './data/ruleChat';
 import type { RuleAvailableField, RuleExecutableDefinition, RuleProposalMessageContent } from './data/ruleChat';
+import { buildWorkflowDefinition, newFieldDefinitionsFrom } from './data/workflow';
+import type { WorkflowDefinition } from './data/workflow';
 import { sanitizeVarName } from '../engine/formula';
 import { getFunctionScope } from '../function-packs';
 import {
@@ -148,6 +151,8 @@ type WorkspaceActions = {
   deleteFieldDefinition: (fieldId: string) => void;
   /** Reorders within the definition's own section. */
   reorderFieldDefinition: (fieldId: string, toIndex: number) => void;
+  /** Moves a field to a different section (audit B3), appended at the end of its new section's order. No-op if the field is already there. */
+  moveFieldDefinitionToSection: (fieldId: string, sectionKey: string) => void;
 
   /**
    * Records an uploaded image as both an `Asset` (metadata — bytes already
@@ -273,6 +278,12 @@ type WorkspaceActions = {
   deleteRule: (ruleId: string) => void;
   /** Edits a saved rule's expression, resetting it to untested ('idle') until Test/Apply runs again. */
   setRuleExpression: (ruleId: string, expression: string) => void;
+
+  /* Save/load workflow (audit A1) — structure only: phases, documents, field definitions. Never values, Topics, rules, or messages. */
+  /** Captures the active project's phase/document structure and the current field definitions. `null` if there's no active project. */
+  buildActiveProjectWorkflow: (name: string) => WorkflowDefinition | null;
+  /** Creates a new project reproducing a workflow's structure, adds any field definitions it doesn't already have, and switches to it. Returns the new project id. */
+  loadWorkflowIntoNewProject: (definition: WorkflowDefinition) => string;
 };
 
 /** Ephemeral UI/session state — deliberately outside WorkspaceState so it is never persisted or Zod-validated. */
@@ -1603,6 +1614,20 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
     });
   },
 
+  moveFieldDefinitionToSection(fieldId, sectionKey) {
+    set((s) => {
+      const definition = s.fieldDefinitions[fieldId];
+      if (!definition || definition.sectionKey === sectionKey) return s;
+      const destinationCount = Object.values(s.fieldDefinitions).filter((d) => d.sectionKey === sectionKey).length;
+      return {
+        fieldDefinitions: {
+          ...s.fieldDefinitions,
+          [fieldId]: { ...definition, sectionKey, order: destinationCount },
+        },
+      };
+    });
+  },
+
   setImageFieldValue(fieldId, scope, upload, options) {
     const now = new Date().toISOString();
     const asset: Asset = {
@@ -2480,6 +2505,68 @@ export const useWorkspaceStore = create<WorkspaceStore>()((set, get) => ({
         },
       };
     });
+  },
+
+  /* ---------------- save/load workflow (audit A1) ---------------- */
+
+  buildActiveProjectWorkflow(name) {
+    const state = get();
+    const project = state.projects[state.activeProjectId];
+    if (!project) return null;
+
+    const phases = project.phaseIds
+      .map((id) => state.phases[id])
+      .filter((p): p is Phase => p !== undefined)
+      .map((p) => ({ name: p.name, order: p.order, documentIds: p.documentIds }));
+    const documentsById = Object.fromEntries(
+      Object.values(state.documents).map((d) => [d.id, { id: d.id, name: d.name, order: d.order, settings: d.settings }]),
+    );
+    const fieldDefinitions = Object.values(state.fieldDefinitions);
+
+    return buildWorkflowDefinition(name, phases, documentsById, fieldDefinitions, new Date().toISOString());
+  },
+
+  loadWorkflowIntoNewProject(definition) {
+    const state = get();
+    const organizationId = state.activeOrganizationId;
+    const project = createProject(organizationId, definition.name);
+
+    const phases: Phase[] = [];
+    const documents: FlowDocument[] = [];
+    definition.phases.forEach((wfPhase, phaseIndex) => {
+      const phase = createPhase(project.id, wfPhase.name, phaseIndex);
+      const phaseDocuments = wfPhase.documents.map((wfDoc, docIndex) => {
+        const doc = createDocument(phase.id, wfDoc.name, docIndex);
+        return { ...doc, settings: wfDoc.settings };
+      });
+      phase.documentIds = phaseDocuments.map((d) => d.id);
+      phases.push(phase);
+      documents.push(...phaseDocuments);
+    });
+
+    project.phaseIds = phases.map((p) => p.id);
+    project.activePhaseId = phases[0]?.id ?? '';
+    project.activeDocumentId = phases[0]?.documentIds[0] ?? '';
+
+    set((s) => ({
+      organizations: {
+        ...s.organizations,
+        [organizationId]: { ...s.organizations[organizationId], projectIds: [...s.organizations[organizationId].projectIds, project.id] },
+      },
+      projects: { ...s.projects, [project.id]: project },
+      phases: { ...s.phases, ...Object.fromEntries(phases.map((p) => [p.id, p])) },
+      documents: { ...s.documents, ...Object.fromEntries(documents.map((d) => [d.id, d])) },
+      activeProjectId: project.id,
+    }));
+
+    // Field definitions are global (not per-project) — add any the workspace
+    // doesn't already have, through the same action (and duplicate-key rule)
+    // a user adding a field by hand would go through.
+    for (const input of newFieldDefinitionsFrom(definition, Object.values(get().fieldDefinitions))) {
+      get().addFieldDefinition(input);
+    }
+
+    return project.id;
   },
 
   /* ---------------- legacy ---------------- */

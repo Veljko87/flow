@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, ChevronUp, Plus, Search, Trash2, X } from 'lucide-react';
+import { ChevronDown, ChevronUp, FolderInput, GripVertical, Plus, Search, Trash2, X } from 'lucide-react';
 import { useWorkspaceStore } from '../useWorkspaceStore';
 import { FALLBACK_SECTION_KEY, fieldLabel, getSections, sectionLabel } from '../data/sections';
+import { NOMINAL_DATA_DRAG_MIME, serializeNominalDataDragPayload } from '../data/nominalDataDrag';
 import { indexValuesByField, resolveField, scopeIdFor } from '../data/resolve';
 import type { ScopeChain } from '../data/resolve';
 import { matchesDataViewFilter } from '../data/dashboard';
@@ -231,6 +232,7 @@ function FieldRow({
   const renameFieldDefinitionKey = useWorkspaceStore((s) => s.renameFieldDefinitionKey);
   const deleteFieldDefinition = useWorkspaceStore((s) => s.deleteFieldDefinition);
   const reorderFieldDefinition = useWorkspaceStore((s) => s.reorderFieldDefinition);
+  const moveFieldDefinitionToSection = useWorkspaceStore((s) => s.moveFieldDefinitionToSection);
 
   const candidates = useMemo(
     () => Object.values(fieldValues).filter((v) => v.fieldId === definition.id),
@@ -249,8 +251,30 @@ function FieldRow({
 
   const editable = scopeId !== undefined;
 
+  const dragHandleTitle = `Drag to insert a live reference (hold Alt to insert "${effective.text || '—'}" as text instead)`;
+
   return (
     <div className="row group !cursor-default">
+      <div
+        className="row-action flex shrink-0 cursor-grab items-center"
+        title={dragHandleTitle}
+        draggable
+        onDragStart={(e) => {
+          e.dataTransfer.effectAllowed = 'copy';
+          e.dataTransfer.setData(
+            NOMINAL_DATA_DRAG_MIME,
+            serializeNominalDataDragPayload({
+              fieldId: definition.id,
+              namespace: definition.namespace ?? '',
+              key: definition.key,
+              currentValueText: effective.text,
+            }),
+          );
+        }}
+      >
+        <GripVertical size={10} />
+      </div>
+
       <div className="row-action flex shrink-0 flex-col">
         <button
           className="icon-btn !p-0"
@@ -320,6 +344,30 @@ function FieldRow({
       />
 
       <RuleButton fieldId={definition.id} fieldKey={fieldLabel(definition)} currentValueText={effective.text} />
+
+      <button
+        className="row-action icon-btn !p-0.5"
+        title="Move to a different section"
+        onClick={() => {
+          const sections = getSections();
+          const knownKeys = new Set(sections.map((s) => s.key));
+          const options = sections.map((s) => `${s.key} = ${sectionLabel(s.key)}`).join('\n');
+          const choice = window.prompt(
+            `Move "${fieldLabel(definition)}" to which section? Type the section key.\n\n${options}`,
+            definition.sectionKey,
+          );
+          if (choice === null) return;
+          const target = choice.trim();
+          if (target === '' || target === definition.sectionKey) return;
+          if (!knownKeys.has(target) && target !== FALLBACK_SECTION_KEY) {
+            window.alert(`"${target}" isn't a known section key.`);
+            return;
+          }
+          moveFieldDefinitionToSection(definition.id, target);
+        }}
+      >
+        <FolderInput size={10} />
+      </button>
 
       <button
         className="row-action icon-btn !p-0.5 hover:!text-(--danger)"

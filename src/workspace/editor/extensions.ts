@@ -7,7 +7,9 @@ import Image from '@tiptap/extension-image';
 import TextAlign from '@tiptap/extension-text-align';
 import { TaskItem, TaskList } from '@tiptap/extension-list';
 import { Table, TableCell, TableHeader, TableRow } from '@tiptap/extension-table';
+import { ReactNodeViewRenderer } from '@tiptap/react';
 import type { Extensions, JSONContent } from '@tiptap/core';
+import { NominalDataTokenView } from './NominalDataTokenView';
 
 /**
  * Flow Docs document schema (spec §8).
@@ -236,6 +238,13 @@ export const NominalDataToken = Node.create({
         ({ commands }) =>
           commands.insertContent({ type: this.name, attrs }),
     };
+  },
+
+  // On-screen live resolution (audit B4) — `renderHTML` above stays the
+  // static ns:key label used for HTML serialization (print/export); this
+  // NodeView is what the editor itself actually displays while authoring.
+  addNodeView() {
+    return ReactNodeViewRenderer(NominalDataTokenView);
   },
 });
 
